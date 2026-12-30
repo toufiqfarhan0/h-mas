@@ -1,0 +1,14 @@
+[project]
+name = "promise-ledger"
+version = "1.0.0"
+description = "Cross-modal audio-vs-document contradiction verifier running on two isolated Fly.io Sprites"
+requires-python = ">=3.11"
+readme = "README.md"
+license = {text = "MIT"}
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
