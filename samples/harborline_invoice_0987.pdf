@@ -1,0 +1,45 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+6 0 obj
+<< /Length 479 >>
+stream
+BT
+/F1 11 Tf
+1 0 0 1 54 752 Tm /F2 16 Tf (HARBORLINE PLUMBING LLC  |  INVOICE #0987) Tj /F1 11 Tf
+1 0 0 1 54 724 Tm (Service: Tank flush and anode rod replacement) Tj
+1 0 0 1 54 706 Tm (Issued: January 7, 2027) Tj
+1 0 0 1 54 688 Tm (Line 1: Tank flush and anode rod .................. $275.00) Tj
+1 0 0 1 54 670 Tm (Line 2: Service call fee .......................... $65.00) Tj
+1 0 0 1 54 652 Tm (Total Due: $340.00) Tj
+1 0 0 1 54 634 Tm (Completion date: January 8, 2027) Tj
+ET
+endstream
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000251 00000 n 
+0000000321 00000 n 
+0000000396 00000 n 
+trailer
+<< /Size 7 /Root 1 0 R >>
+startxref
+926
+%%EOF
