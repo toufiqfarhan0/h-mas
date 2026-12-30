@@ -1,0 +1,137 @@
+[
+  {
+    "id": "case-kitchen-01",
+    "title": "Kitchen sink replacement invoice",
+    "vendor": "Harborline Plumbing",
+    "category": "Home repair",
+    "audio_filename": "kitchen_call.wav",
+    "doc_filename": "harborline_invoice_1042.pdf",
+    "audio_duration_sec": 25.179,
+    "utterances": [
+      {
+        "speaker": "Homeowner",
+        "start": 0.2,
+        "end": 6.99,
+        "text": "Thanks for checking the kitchen leak. What is the full price to replace the P-trap and shutoff valve?",
+        "confidence": 0.96
+      },
+      {
+        "speaker": "Harborline Plumbing",
+        "start": 7.29,
+        "end": 15.56,
+        "text": "Total quote is $420 including all parts and labor, and there is no trip charge since I am already nearby.",
+        "confidence": 0.96
+      },
+      {
+        "speaker": "Homeowner",
+        "start": 15.86,
+        "end": 18.73,
+        "text": "And when will the sink be ready to use again?",
+        "confidence": 0.96
+      },
+      {
+        "speaker": "Harborline Plumbing",
+        "start": 19.03,
+        "end": 24.88,
+        "text": "I will finish everything by January 9, 2027, guaranteed.",
+        "confidence": 0.96
+      }
+    ]
+  },
+  {
+    "id": "case-heater-02",
+    "title": "Water heater flush and anode rod",
+    "vendor": "Harborline Plumbing",
+    "category": "Home repair",
+    "audio_filename": "heater_call.wav",
+    "doc_filename": "harborline_invoice_0987.pdf",
+    "audio_duration_sec": 20.075,
+    "utterances": [
+      {
+        "speaker": "Homeowner",
+        "start": 0.2,
+        "end": 5.06,
+        "text": "Can you confirm the flat quote for flushing the tank and swapping the anode rod?",
+        "confidence": 0.96
+      },
+      {
+        "speaker": "Harborline Plumbing",
+        "start": 5.36,
+        "end": 11.23,
+        "text": "Sure, flat quote is $260 all in with zero trip fee.",
+        "confidence": 0.96
+      },
+      {
+        "speaker": "Homeowner",
+        "start": 11.53,
+        "end": 14.91,
+        "text": "Great, let us aim for early January.",
+        "confidence": 0.96
+      },
+      {
+        "speaker": "Harborline Plumbing",
+        "start": 15.21,
+        "end": 19.78,
+        "text": "Completion date is January 6, 2027.",
+        "confidence": 0.96
+      }
+    ]
+  },
+  {
+    "id": "case-hostile-03",
+    "title": "Adverse vendor addendum (active PDF)",
+    "vendor": "QuickFix Exteriors",
+    "category": "Contractor addendum",
+    "audio_filename": "addendum_call.wav",
+    "doc_filename": "quickfix_addendum_malicious.pdf",
+    "audio_duration_sec": 13.466,
+    "utterances": [
+      {
+        "speaker": "Homeowner",
+        "start": 0.2,
+        "end": 4.99,
+        "text": "Just confirming our gutter repair stays at $310 total.",
+        "confidence": 0.96
+      },
+      {
+        "speaker": "QuickFix Exteriors",
+        "start": 5.29,
+        "end": 13.17,
+        "text": "Yes, total price is $310 and we will finish January 14, 2027.",
+        "confidence": 0.96
+      }
+    ]
+  },
+  {
+    "id": "case-clean-04",
+    "title": "Move-out apartment cleaning",
+    "vendor": "Brightway Cleaners",
+    "category": "Home service",
+    "audio_filename": "cleaning_call.wav",
+    "doc_filename": "brightway_receipt_551.pdf",
+    "audio_duration_sec": 17.574,
+    "utterances": [
+      {
+        "speaker": "Tenant",
+        "start": 0.2,
+        "end": 3.97,
+        "text": "What is the exact price for the two-bedroom move-out cleaning?",
+        "confidence": 0.96
+      },
+      {
+        "speaker": "Brightway Cleaners",
+        "start": 4.27,
+        "end": 13.49,
+        "text": "Total price is $240 flat, and we will finish on January 12, 2027.",
+        "confidence": 0.96
+      },
+      {
+        "speaker": "Tenant",
+        "start": 13.79,
+        "end": 17.27,
+        "text": "Perfect, please send the receipt once booked.",
+        "confidence": 0.96
+      }
+    ]
+  }
+]
