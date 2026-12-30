@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#ffffff">
+  <title>Promise Ledger — Audio and invoice verifier</title>
+  <meta name="description" content="Compare recorded phone quotes against written invoices with timestamped audio clips, deterministic rule checks, and isolated sandbox extraction.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <div class="wrap topbar__inner">
+      <button type="button" class="brand" data-view="landing">Promise Ledger</button>
+
+      <div class="trust-inline" aria-label="Sandbox isolation status">
+        <span class="trust-inline__node">orchestrator</span>
+        <span class="trust-inline__sep" aria-hidden="true">&#8594;</span>
+        <span class="trust-inline__node">sandbox (0 connectors, egress denied)</span>
+        <span id="sandbox-pill" class="pill pill--green">Clean</span>
+      </div>
+
+      <nav class="nav" aria-label="Primary">
+        <button type="button" class="nav__link" data-view="desk">Evidence desk</button>
+        <button type="button" class="nav__link" data-view="control">Control room</button>
+        <button type="button" class="nav__link" data-view="new">Analyze case</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- LANDING / OVERVIEW VIEW -->
+    <section id="view-landing" class="view is-visible" aria-labelledby="landing-h1">
+      <div class="hero-band">
+        <img class="hero-band__img" src="/hero-desk.jpg" alt="Audio recorder beside printed invoice pages on a stone evidence desk">
+        <div class="hero-band__scrim" aria-hidden="true"></div>
+        <div class="wrap hero-band__inner">
+          <div class="hero-band__copy">
+            <h1 id="landing-h1" class="hero-enter hero-enter--1">Promise Ledger</h1>
+            <p class="hero-band__sub hero-enter hero-enter--2">
+              Audio and invoice verifier for spoken quotes. Deterministic code checks phone recordings against written bills across <span id="hero-case-count">4</span> live cases, slices timestamped WAV proof clips, and isolates untrusted files inside a connector-less Sprite sandbox.
+            </p>
+            <div class="hero-band__actions hero-enter hero-enter--3">
+              <button type="button" class="btn btn--primary" id="btn-hero-open-desk">Open evidence desk</button>
+              <button type="button" class="btn btn--ghost-light" id="btn-hero-run-drill">Run sandbox drill</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Full-width band: Two-Sprite trust architecture -->
+      <section class="band band--surface" aria-labelledby="trust-h2">
+        <div class="wrap">
+          <div class="band-head">
+            <h2 id="trust-h2">Two-Sprite trust boundary</h2>
+            <p class="band-sub">The Fly.io Sprites gateway authenticates the whole VM, not a single process. Untrusted PDFs and audio files never touch a VM holding API credentials.</p>
+          </div>
+          <div class="arch-row">
+            <div class="arch-col">
+              <h3>Orchestrator Sprite</h3>
+              <p>Holds Deepgram, Pinecone, and Box gateway access plus SQLite audit state. Runs deterministic rule verification and never parses untrusted attachments.</p>
+              <p class="mono arch-meta">Deepgram STT/TTS &nbsp;|&nbsp; Pinecone v2025-04 &nbsp;|&nbsp; Box write-only</p>
+            </div>
+            <div class="arch-bridge" aria-hidden="true">
+              <span class="mono">HTTPS + X-Sandbox-Key</span>
+            </div>
+            <div class="arch-col">
+              <h3>Sandbox Sprite</h3>
+              <p>Runs PDF extraction, active-content scans, and bounded ffmpeg slicing inside bubblewrap. Restores to a clean checkpoint after each run.</p>
+              <p class="mono arch-meta">0 connectors &nbsp;|&nbsp; egress: deny * &nbsp;|&nbsp; decoy canary</p>
+            </div>
+          </div>
+
+          <div class="ledger-table-wrap">
+            <table class="ledger-table">
+              <thead>
+                <tr>
+                  <th>Attempted payload action</th>
+                  <th>Sandbox enforcement</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Read decoy credential token</td>
+                  <td><span class="pill pill--red">Tripped</span> Canary read raises a red alarm and blocks vaulting</td>
+                </tr>
+                <tr>
+                  <td>Open outbound socket (HTTPS or raw IP)</td>
+                  <td><span class="pill pill--green">Blocked</span> Egress policy denies all domains and raw IPs</td>
+                </tr>
+                <tr>
+                  <td>Call Box, Pinecone, or Deepgram gateway</td>
+                  <td><span class="pill pill--green">Blocked</span> Sandbox Sprite carries zero connector grants</td>
+                </tr>
+                <tr>
+                  <td>Persist malware or alter input files</td>
+                  <td><span class="pill pill--green">Reset</span> Clean baseline checkpoint restores after each job</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Full-width band: Live verified cases -->
+      <section class="band band--page" aria-labelledby="cases-h2">
+        <div class="wrap">
+          <div class="band-head">
+            <h2 id="cases-h2">Recorded cases ready to inspect</h2>
+            <p class="band-sub">Select any case to jump straight into its timestamped audio player, sliced WAV proof clips, SHA-256 hashes, and deterministic rule breakdown.</p>
+          </div>
+          <div id="landing-case-list" class="case-preview-list"></div>
+        </div>
+      </section>
+    </section>
+
+    <!-- EVIDENCE DESK VIEW -->
+    <section id="view-desk" class="view" aria-labelledby="case-title" hidden>
+      <div class="wrap desk-shell">
+        <aside class="case-rail" aria-label="Case queue">
+          <div class="case-rail__head">
+            <h2 class="rail-title">Cases</h2>
+            <span id="rail-count" class="mono muted-text">0</span>
+          </div>
+          <div class="case-rail__actions">
+            <button type="button" class="btn btn--danger btn--compact" id="btn-rail-drill">Sandbox drill</button>
+            <button type="button" class="btn btn--secondary btn--compact" data-view="new">Analyze case</button>
+          </div>
+          <div id="case-rail-list" class="case-rail__list" role="tablist" aria-label="Recorded cases"></div>
+          <p id="rail-budget" class="rail-budget mono"></p>
+        </aside>
+
+        <div class="desk-content">
+          <div class="case-header">
+            <div class="case-header__top">
+              <div>
+                <h2 id="case-title">Select a case</h2>
+                <p id="case-meta" class="mono case-meta"></p>
+              </div>
+              <span id="case-verdict-badge" class="pill pill--neutral">Pending</span>
+            </div>
+            <p id="case-summary" class="case-summary"></p>
+
+            <!-- 6-stage horizontal outcome strip -->
+            <div id="stage-strip" class="stage-strip" aria-label="Pipeline stages"></div>
+
+            <!-- Side-by-side policy reasons + sandbox alarms -->
+            <div class="outcome-split">
+              <div class="outcome-col">
+                <h3 class="mini-head">Why this verdict (fixed rules, no AI)</h3>
+                <ul id="policy-reasons" class="compact-list"></ul>
+              </div>
+              <div class="outcome-col">
+                <h3 class="mini-head">Sandbox alarms</h3>
+                <div id="alarm-summary" class="alarm-summary"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Audio and timed proof -->
+          <div class="section-block">
+            <div class="section-block__head">
+              <h3>Call recording and timestamped transcript</h3>
+              <span id="audio-duration" class="mono muted-text">No audio</span>
+            </div>
+            <div id="audio-controls-wrap" class="audio-bar">
+              <button type="button" class="btn btn--secondary btn--compact" id="btn-play-full">Play full call</button>
+              <audio id="main-audio" controls preload="metadata"></audio>
+            </div>
+            <div id="no-audio-note" class="muted-note" hidden>Transcript-only case. No audio file was uploaded for this record.</div>
+            <div id="timeline-track" class="timeline-track" aria-label="Timestamped claim markers"></div>
+            <div id="transcript-list" class="transcript-list"></div>
+          </div>
+
+          <!-- Deterministic rule findings -->
+          <div class="section-block">
+            <div class="section-block__head">
+              <h3>Rule evaluation and proof clips</h3>
+              <span id="findings-count" class="muted-text">0 claims evaluated</span>
+            </div>
+            <div id="findings-list" class="findings-list"></div>
+          </div>
+
+          <!-- Secondary disclosures and actions -->
+          <div class="detail-columns">
+            <div class="section-block">
+              <details id="doc-details" class="disclosure">
+                <summary class="disclosure__summary">
+                  <span>Show extracted document text (untrusted)</span>
+                  <span id="doc-filename" class="mono muted-text"></span>
+                </summary>
+                <pre id="doc-text" class="doc-viewer"></pre>
+              </details>
+              <div class="hash-table">
+                <div class="hash-row">
+                  <span class="hash-label">Document SHA-256</span>
+                  <button type="button" class="copy-hash mono" id="doc-sha-btn" title="Copy full document SHA-256"></button>
+                </div>
+                <div class="hash-row">
+                  <span class="hash-label">Audio SHA-256</span>
+                  <button type="button" class="copy-hash mono" id="audio-sha-btn" title="Copy full audio SHA-256"></button>
+                </div>
+              </div>
+            </div>
+
+            <div class="section-block">
+              <div class="section-block__head">
+                <h3>Related vendor cases</h3>
+                <span id="pinecone-source" class="muted-text">Pinecone index</span>
+              </div>
+              <div id="pinecone-hits" class="hit-list"></div>
+
+              <div class="divider"></div>
+
+              <div class="section-block__head">
+                <h3>Immutable evidence vault</h3>
+                <span class="muted-text">Write-only</span>
+              </div>
+              <div id="vault-body" class="vault-body"></div>
+
+              <div class="divider"></div>
+
+              <div class="section-block__head">
+                <h3>Counterparty review</h3>
+                <span id="review-provider" class="muted-text">WorkOS AuthKit</span>
+              </div>
+              <div id="review-state" class="review-state"></div>
+              <form id="review-form" class="review-form">
+                <label class="field">
+                  <span>Reviewer name</span>
+                  <input type="text" id="review-actor" name="actor" placeholder="Alex Rivera" maxlength="80">
+                </label>
+                <label class="field">
+                  <span>Review note</span>
+                  <textarea id="review-note" name="note" rows="2" placeholder="Explain approval or contest basis" maxlength="500"></textarea>
+                </label>
+                <div class="review-actions">
+                  <button type="button" class="btn btn--danger btn--compact" data-review-action="contested">Contest charge</button>
+                  <button type="button" class="btn btn--secondary btn--compact" data-review-action="acknowledged">Acknowledge</button>
+                  <button type="button" class="btn btn--primary btn--compact" data-review-action="approved">Approve case</button>
+                </div>
+                <p id="review-feedback" class="form-feedback" role="status" aria-live="polite"></p>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CONTROL ROOM VIEW -->
+    <section id="view-control" class="view" aria-labelledby="control-title" hidden>
+      <div class="wrap section-page">
+        <div class="section-head">
+          <div>
+            <h2 id="control-title">Control room and sandbox isolation</h2>
+            <p class="section-sub">Connector bindings, canary drills, and every logged pipeline step. Keys stay off every Sprite.</p>
+          </div>
+          <button type="button" class="btn btn--danger" id="btn-run-drill-panel">Run sandbox drill</button>
+        </div>
+
+        <div id="drill-result-panel" class="drill-banner" hidden></div>
+
+        <div class="section-block">
+          <div class="section-block__head">
+            <h3>Connector and runtime bindings</h3>
+            <span id="runtime-mode-label" class="mono muted-text">Local mode</span>
+          </div>
+          <div id="connector-grid" class="connector-grid"></div>
+        </div>
+
+        <div class="section-block">
+          <div class="section-block__head">
+            <h3>Recent sandbox drills</h3>
+            <span id="drill-count" class="muted-text">0 recorded</span>
+          </div>
+          <div id="drill-history" class="table-wrap"></div>
+        </div>
+
+        <div class="section-block">
+          <div class="section-block__head">
+            <h3>Execution trace</h3>
+            <span id="budget-label" class="mono muted-text"></span>
+          </div>
+          <div id="events-table" class="table-wrap"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ANALYZE NEW CASE VIEW -->
+    <section id="view-new" class="view" aria-labelledby="new-title" hidden>
+      <div class="wrap section-page">
+        <div class="section-head">
+          <div>
+            <h2 id="new-title">Analyze a new call and document</h2>
+            <p class="section-sub">Paste a transcript and invoice text (or upload PDF/TXT/WAV files). Deterministic rules compute variances and quarantine prompt injections.</p>
+          </div>
+        </div>
+
+        <form id="analyze-form" class="analyze-form">
+          <div class="form-row">
+            <label class="field">
+              <span>Case title</span>
+              <input type="text" id="new-title-input" required placeholder="Drywall repair follow-up invoice">
+            </label>
+            <label class="field">
+              <span>Vendor name</span>
+              <input type="text" id="new-vendor-input" required placeholder="Harborline Plumbing">
+            </label>
+            <label class="field">
+              <span>Category</span>
+              <input type="text" id="new-category-input" value="Home repair">
+            </label>
+          </div>
+
+          <label class="field">
+            <span>Call transcript (Speaker: quote, one per line)</span>
+            <textarea id="new-transcript" rows="5" placeholder="Homeowner: What is the full quote?&#10;Vendor: Total quote is $350 with no trip charge, finish by January 18, 2027."></textarea>
+          </label>
+
+          <label class="field">
+            <span>Written invoice or contract text</span>
+            <textarea id="new-doc-text" rows="5" placeholder="INVOICE #204&#10;Line 1: Drywall patch $380.00&#10;Line 2: Emergency dispatch fee $60.00&#10;Total Due: $440.00&#10;Completion date: January 26, 2027"></textarea>
+          </label>
+
+          <div class="form-row">
+            <label class="field">
+              <span>PDF or TXT upload</span>
+              <input type="file" id="new-doc-file" accept=".pdf,.txt,.md,.csv">
+            </label>
+            <label class="field">
+              <span>WAV or MP3 recording</span>
+              <input type="file" id="new-audio-file" accept=".wav,.mp3,.m4a,.ogg">
+            </label>
+          </div>
+
+          <div class="analyze-actions">
+            <button type="submit" class="btn btn--primary" id="btn-submit-case">Analyze case</button>
+            <button type="button" class="btn btn--secondary" id="btn-fill-injection">Load injection test</button>
+            <span id="analyze-feedback" class="form-feedback" role="status" aria-live="polite"></span>
+          </div>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <audio id="clip-audio" preload="none"></audio>
+
+  <footer class="footer">
+    <div class="wrap footer__inner">
+      <span>Promise Ledger</span>
+      <span>Built for Fly.io Hack-mas 2026</span>
+    </div>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>
