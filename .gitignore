@@ -1,0 +1,28 @@
+# Secrets and local environment files
+.env
+.env.*
+!.env.example
+*.env
+
+# Runtime state & temp artifacts
+data/
+*.db
+*.db-wal
+*.db-shm
+tmp/
+shots/
+.taste-skill/
+.100x/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+.venv/
+venv/
+*.egg-info/
+
+# OS
+.DS_Store
+Thumbs.db
