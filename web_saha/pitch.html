@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Saha — Hack-mas 2026 Pitch Deck</title>
+  <meta name="description" content="9-slide BlockFrame pitch deck for Saha — a calm voice companion for an aging parent on two isolated Fly.io Sprites.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/pitch.css">
+</head>
+<body>
+  <header class="deck-top">
+    <a class="nb-label nb-label-yellow deck-home" href="/">← Back to Saha</a>
+    <span class="nb-label deck-event">Fly.io Hack-mas 2026</span>
+  </header>
+
+  <main class="slides-container" aria-live="polite">
+    <!-- SLIDE 1: INTRO (mirrors Pitch.tsx i === 0) -->
+    <section class="slide slide-1 active" data-slide="0" aria-label="Slide 1: Introduction">
+      <div class="deco-dots" aria-hidden="true"></div>
+      <div class="deco-pink-rect" aria-hidden="true"></div>
+      <div class="deco-green-circle" aria-hidden="true"></div>
+      <div class="hero-frame">
+        <span class="corner-bracket tl" aria-hidden="true"></span>
+        <span class="corner-bracket tr" aria-hidden="true"></span>
+        <span class="corner-bracket bl" aria-hidden="true"></span>
+        <span class="corner-bracket br" aria-hidden="true"></span>
+        <p class="nb-label nb-label-pink hero-label">Pitch · 01</p>
+        <h1 class="nb-heading-xl hero-title">Hi, I’m Saha</h1>
+        <p class="hero-subtitle">A calm voice companion for an aging parent — running on two isolated Fly.io Sprites with zero API keys on disk.</p>
+        <div class="deco-yellow-tab" aria-hidden="true">DEC 26 – JAN 1</div>
+      </div>
+    </section>
+
+    <!-- SLIDE 2: SPLIT PROBLEM (mirrors Pitch.tsx i === 1) -->
+    <section class="slide slide-2" data-slide="1" aria-label="Slide 2: The Problem">
+      <div class="slide-inner">
+        <p class="nb-label nb-label-blue">The Problem</p>
+        <h2 class="nb-heading-lg">Two sides of one daily worry</h2>
+        <div class="split-grid">
+          <article class="nb-card split-card tilt-slight-l bg-pink">
+            <span class="nb-label">For Mom</span>
+            <h3 class="nb-heading-md">“I can’t work this phone.”</h3>
+            <p class="nb-body">Missed blood-pressure tablets, urgent bank &amp; Medicare scams, and shady PDF attachments sent over text.</p>
+          </article>
+          <article class="nb-card split-card tilt-slight-r bg-blue">
+            <span class="nb-label">For Family</span>
+            <h3 class="nb-heading-md">“Did she take her pills?”</h3>
+            <p class="nb-body">Living far away means guessing, worrying, and relying on generic chatbots that hallucinate doses or leak card numbers.</p>
+          </article>
+        </div>
+        <div class="problem-strip nb-card-flat">
+          <span class="nb-mono"><strong>RISK:</strong> One wrong dose, one OTP shared, or one malicious PDF can hurt a real person.</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 3: BIG CALLOUT (mirrors Pitch.tsx i === 2) -->
+    <section class="slide slide-3 dot-grid" data-slide="2" aria-label="Slide 3: Why It Matters">
+      <div class="callout-card nb-card bg-yellow">
+        <span class="star-burst" aria-hidden="true"></span>
+        <p class="nb-heading-lg callout-text">Millions of families live with this exact worry every single day.</p>
+        <p class="nb-mono callout-sub">Generic AI assistants talk back. None of them isolate keys, block scams with fixed rules, and prove zero bytes leaked.</p>
+      </div>
+    </section>
+
+    <!-- SLIDE 4: THE REVEAL (mirrors Pitch.tsx i === 3) -->
+    <section class="slide slide-4" data-slide="3" aria-label="Slide 4: Introducing Saha">
+      <div class="reveal-wrap">
+        <p class="nb-label nb-label-green">That’s why we built</p>
+        <div class="reveal-mark nb-card">
+          <div class="stripe-block" aria-hidden="true"></div>
+          <h2 class="nb-heading-xl">Saha</h2>
+        </div>
+        <p class="reveal-line nb-body">
+          <strong>Gemini drafts the warm words.</strong><br>
+          <strong>Fixed code decides what is safe.</strong><br>
+          Two isolated Sprites keep every key off the VM.
+        </p>
+        <div class="reveal-tags">
+          <span class="nb-label nb-label-pink">Deepgram</span>
+          <span class="nb-label nb-label-blue">Pinecone</span>
+          <span class="nb-label nb-label-green">Gemini 3.1</span>
+          <span class="nb-label nb-label-yellow">WorkOS</span>
+          <span class="nb-label nb-label-cream">2 Sprites</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 5: GIVE THIS / GET THAT (mirrors Pitch.tsx i === 4) -->
+    <section class="slide slide-5" data-slide="4" aria-label="Slide 5: One Input, Safe Outcome">
+      <div class="slide-inner">
+        <p class="nb-label nb-label-yellow">One Turn</p>
+        <h2 class="nb-heading-lg">Give this. Get calm safety.</h2>
+        <div class="giveget">
+          <ul class="give-pills">
+            <li class="nb-card-small bg-pink">Voice note (mic / WAV)</li>
+            <li class="nb-card-small bg-blue">Suspicious SMS / OTP</li>
+            <li class="nb-card-small bg-cream">Card or SSN leak</li>
+            <li class="nb-card-small bg-yellow">Untrusted PDF attachment</li>
+          </ul>
+          <span class="fat-arrow" aria-hidden="true">→</span>
+          <div class="nb-card out-box bg-green tilt-slight-r">
+            <span class="nb-label">Verified Output</span>
+            <strong>Calm voice reply + family desk alert</strong>
+            <p class="nb-mono">HTTP 206 Aura-2 WAV · card redacted · 0 bytes exfiltrated</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 6: 7-BEAT WORKFLOW (mirrors Pitch.tsx i === 5 FLOW) -->
+    <section class="slide slide-6" data-slide="5" aria-label="Slide 6: Seven-Beat Turn Flow">
+      <div class="slide-inner slide-wide">
+        <p class="nb-label nb-label-blue">How It Works</p>
+        <h2 class="nb-heading-lg">One turn. Seven beats.</h2>
+        <ol class="wf-grid">
+          <li class="wf-card bg-cream">
+            <span class="wf-num">01</span>
+            <strong>Input</strong>
+            <p>Voice, text, card, or PDF from Mom or Sam.</p>
+          </li>
+          <li class="wf-card bg-pink">
+            <span class="wf-num">02</span>
+            <strong>Sandbox Sprite</strong>
+            <p>PDFs parsed in <code>bwrap</code> jail (<code>deny *</code>, 0 keys).</p>
+          </li>
+          <li class="wf-card bg-yellow">
+            <span class="wf-num">03</span>
+            <strong>Fixed Guard</strong>
+            <p>Emergency first, scams, Luhn cards, dosing, injections.</p>
+          </li>
+          <li class="wf-card bg-blue">
+            <span class="wf-num">04</span>
+            <strong>Pinecone</strong>
+            <p><code>saha-memory</code> recalls meds, doctor &amp; routines.</p>
+          </li>
+          <li class="wf-card bg-cream">
+            <span class="wf-num">05</span>
+            <strong>Gemini 3.1</strong>
+            <p>Drafts warm reply from untrusted <code>&lt;records&gt;</code>.</p>
+          </li>
+          <li class="wf-card bg-pink">
+            <span class="wf-num">06</span>
+            <strong>Deepgram</strong>
+            <p><code>Nova-3</code> STT &amp; <code>Aura-2</code> WAV reply.</p>
+          </li>
+          <li class="wf-card bg-green wf-out">
+            <span class="wf-num">07</span>
+            <strong>Family Desk</strong>
+            <p>Masked warning, task, timeline &amp; WorkOS access.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- SLIDE 7: ZERO-KEY CONNECTORS (mirrors Pitch.tsx i === 6) -->
+    <section class="slide slide-7" data-slide="6" aria-label="Slide 7: Live Connectors">
+      <div class="slide-inner slide-wide">
+        <p class="nb-label nb-label-pink">Fly.io Sprites Gateway</p>
+        <h2 class="nb-heading-lg">Every live service. Zero keys on disk.</h2>
+        <div class="conn-grid">
+          <article class="nb-card-small conn-card">
+            <span class="icon-sq bg-pink">D</span>
+            <div>
+              <strong>Deepgram</strong>
+              <p><code>Nova-3</code> STT (<code>conf 1.0</code>) + <code>Aura-2</code> calm WAV playback (<code>HTTP 206</code>).</p>
+            </div>
+          </article>
+          <article class="nb-card-small conn-card">
+            <span class="icon-sq bg-blue">P</span>
+            <div>
+              <strong>Pinecone</strong>
+              <p><code>saha-memory</code> (<code>llama-text-embed-v2</code>), namespace <code>mom</code>. Denied <code>403</code> on sandbox.</p>
+            </div>
+          </article>
+          <article class="nb-card-small conn-card">
+            <span class="icon-sq bg-green">G</span>
+            <div>
+              <strong>Google Gemini</strong>
+              <p><code>gemini-3.1-flash-lite</code> native <code>:generateContent</code>. Denied <code>403</code> on sandbox.</p>
+            </div>
+          </article>
+          <article class="nb-card-small conn-card">
+            <span class="icon-sq bg-yellow">W</span>
+            <div>
+              <strong>WorkOS AuthKit</strong>
+              <p>Live caregiver sign-in with single-use TTL state &amp; signed <code>HttpOnly</code> cookies.</p>
+            </div>
+          </article>
+          <article class="nb-card-small conn-card">
+            <span class="icon-sq bg-cream">S</span>
+            <div>
+              <strong>promise-sandbox</strong>
+              <p>Private <code>ctrl-to-sandbox</code> mesh, <code>0</code> public URL, <code>0</code> connectors, <code>egress: deny *</code>.</p>
+            </div>
+          </article>
+          <article class="nb-card-small conn-card">
+            <span class="icon-sq bg-pink">F</span>
+            <div>
+              <strong>promise-ctrl</strong>
+              <p>Auto-sleeps at <code>$0/hr</code> idle CPU, wakes on demand, serves live app + pitch deck.</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 8: REAL PROOF (mirrors Pitch.tsx i === 7) -->
+    <section class="slide slide-8" data-slide="7" aria-label="Slide 8: Verified Proof">
+      <div class="slide-inner slide-wide">
+        <p class="nb-label nb-label-green">Verified Live</p>
+        <h2 class="nb-heading-lg">Measured, not mocked.</h2>
+        <div class="stat-grid">
+          <div class="nb-card-small stat-card bg-green tilt-slight-l">
+            <span class="stat-dot bg-pink" aria-hidden="true"></span>
+            <p class="stat-num">0 B</p>
+            <strong>Exfiltrated</strong>
+            <p class="nb-mono">Live <code>/drill</code> blocked <code>1.1.1.1:443</code> in 18–23 ms (<code>Errno 101</code>).</p>
+          </div>
+          <div class="nb-card-small stat-card bg-yellow tilt-slight-r">
+            <span class="stat-dot bg-blue" aria-hidden="true"></span>
+            <p class="stat-num">4.2 s</p>
+            <strong>Full live turn</strong>
+            <p class="nb-mono">Pinecone + Gemini 3.1 + Deepgram Aura-2 WAV.</p>
+          </div>
+          <div class="nb-card-small stat-card bg-blue tilt-slight-l">
+            <span class="stat-dot bg-green" aria-hidden="true"></span>
+            <p class="stat-num">32/32</p>
+            <strong>Tests passing</strong>
+            <p class="nb-mono">Guard 100%, Luhn redaction, CRUD, fail-closed sandbox.</p>
+          </div>
+          <div class="nb-card-small stat-card bg-pink tilt-slight-r">
+            <span class="stat-dot bg-yellow" aria-hidden="true"></span>
+            <p class="stat-num">8</p>
+            <strong>Real samples</strong>
+            <p class="nb-mono">Benign PDFs, JS payloads, spoofed <code>.txt</code>, card/SSN phish.</p>
+          </div>
+        </div>
+        <p class="nb-mono proof-foot">Card numbers masked to <code>•••• •••• •••• 1111</code> before SQLite &amp; Pinecone storage · 0 plaintext secrets anywhere.</p>
+      </div>
+    </section>
+
+    <!-- SLIDE 9: CLOSING (mirrors Pitch.tsx i === 8) -->
+    <section class="slide slide-9" data-slide="8" aria-label="Slide 9: Thank You">
+      <div class="close-card">
+        <p class="nb-label nb-label-pink">Saha · Hack-mas 2026</p>
+        <h2 class="nb-heading-xl close-title">Thank you</h2>
+        <blockquote class="nb-heading-md close-quote">
+          Don’t trust an AI with your parent’s safety.<br>
+          Let fixed rules decide.
+        </blockquote>
+        <div class="close-actions">
+          <a class="nb-btn" href="/">Open Live App →</a>
+          <a class="nb-btn nb-btn-white" href="/#talk">Try 8 Real Samples</a>
+        </div>
+        <p class="nb-mono close-url">promise-ctrl-cakxi.sprites.app</p>
+      </div>
+    </section>
+  </main>
+
+  <div class="slide-counter" id="slide-counter">01 / 09</div>
+  <ol class="deck-dots" id="deck-dots" aria-label="Slide navigation"></ol>
+  <div class="nav-controls">
+    <button type="button" class="nav-btn" id="btn-prev" aria-label="Previous slide">←</button>
+    <button type="button" class="nav-btn" id="btn-next" aria-label="Next slide">→</button>
+  </div>
+
+  <script src="/pitch.js"></script>
+</body>
+</html>
