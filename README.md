@@ -1,0 +1,294 @@
+# Saha
+
+**A calm voice companion for an aging parent, running on two isolated Fly.io Sprites.** Mom speaks, checks her daily tablets, or forwards a suspicious text or PDF. Saha listens with **Deepgram Nova-3**, recalls her medicines, doctors, and family from **Pinecone (`saha-memory`)**, runs deterministic safety rules *before* every reply, speaks back calmly with **Deepgram Aura-2**, and updates Sam's **WorkOS AuthKit** family desk. Untrusted PDFs are parsed on a separate connector-less, egress-denied **sandbox Sprite** reached only over a private `fly sprites grants` mesh.
+
+Built for **Fly.io Hack-mas 2026** (December 26, 2026 – January 1, 2027).
+
+**Live demo:** [https://promise-ctrl-cakxi.sprites.app](https://promise-ctrl-cakxi.sprites.app) · **Pitch deck (BlockFrame, 9 slides):** [https://promise-ctrl-cakxi.sprites.app/pitch](https://promise-ctrl-cakxi.sprites.app/pitch)
+
+> **Conceptual inspiration:** Inspired by the human story and calm-care design philosophy of [SiddarthAA/maga](https://github.com/SiddarthAA/maga) (MIT), the two-Sprite isolation and red-team drill proof of **Airlock** (Hacksgiving '26 Grand Prize), and the deterministic decision transparency of **ONE, 1.0 FM** (Hacksgiving '26 Weird Uncle Award). Saha is an original implementation built around Fly.io Sprites, the Sprites connector gateway, private Sprite-to-Sprite service grants, Deepgram, Pinecone, Google Gemini, and WorkOS.
+
+---
+
+## Table of contents
+
+1. [What it is](#what-it-is)
+2. [Who it is for](#who-it-is-for)
+3. [Why Fly.io Sprites](#why-flyio-sprites)
+4. [What's verified (and what isn't yet)](#whats-verified-and-what-isnt-yet)
+5. [Architecture & one-turn flow](#architecture--one-turn-flow)
+6. [Threat model & safety guarantees](#threat-model--safety-guarantees)
+7. [Quick start (local)](#quick-start-local)
+8. [Deploying to Fly.io Sprites](#deploying-to-flyio-sprites)
+9. [Environment variables](#environment-variables)
+10. [HTTP API reference](#http-api-reference)
+11. [Repository layout](#repository-layout)
+12. [WorkOS AuthKit setup](#workos-authkit-setup)
+13. [Security & honesty notes](#security--honesty-notes)
+14. [Credits](#credits)
+
+---
+
+## What it is
+
+Older adults living independently deal with three everyday risks: missing or doubling a prescribed tablet, falling for urgent bank/government/gift-card scams, and opening malicious PDF attachments sent over text or email. Meanwhile, generic AI chat assistants hallucinate dosing advice, leak API keys if exposed to malicious prompts, or overwhelm non-technical parents with dense interfaces.
+
+Saha keeps the entire workflow calm, deterministic, and isolated:
+
+- **Voice-first turns:** Speak in the browser, upload audio, or type; **Deepgram Nova-3** transcribes with smart punctuation and **Deepgram Aura-2 (`aura-2-thalia-en`)** voices replies back via HTTP `206` Range playback.
+- **Persistent semantic memory:** **Pinecone `saha-memory`** (`llama-text-embed-v2`, 1024-dim cosine, `aws/us-east-1`, namespace `mom`) stores Mom's medicines, physician details, caregiver notes, routines, and previously blocked scams.
+- **Deterministic safety guard first:** Emergencies, prompt injections, active PDF tokens, bank/OTP/gift-card/utility scams, and missed-dose doubling questions are handled by fixed Python rules — never delegated to an LLM.
+- **Two-Sprite isolation:** Untrusted PDFs go across a private `fly sprites grants` link (`ctrl-to-sandbox`) to `promise-sandbox`, which has **no public URL**, **zero connector grants**, **`deny *` egress**, and a network-less **bubblewrap (`bwrap`)** jail.
+
+---
+
+## Who it is for
+
+Saha has three focused views with zero clutter, no decorative logo mark, and no favicon distraction:
+
+- **Mom's day** — Daylight medication schedule (`08:00` Amlodipine, `13:30` Metformin, `18:00` Vitamin D3, `21:00` Telmisartan), one-tap family questions against Pinecone memory, open safety warnings, and a chronological daily timeline.
+- **Talk & protect** — Quick scenario chips, live microphone recording (`MediaRecorder` → Deepgram Nova-3), audio upload, PDF scanning on `promise-sandbox`, safety verdict pills, recalled Pinecone memories, and inline WAV playback.
+- **Memory & system** — Live integration health cards, category filtering, and a form to save new medicines, people, routines, or notes straight to SQLite and Pinecone.
+
+*(Clicking the `Saha` wordmark always returns to Mom's day.)*
+
+---
+
+## Why Fly.io Sprites
+
+1. **Sleeps for pennies between check-ins:** Unlike an always-on container, a Sprite pauses when idle and idle CPU drops to `$0/hr` (see Fly.io's *A Penny for Your Bots* pricing post). Between Mom's morning and evening check-ins, Saha costs essentially nothing to keep waiting.
+2. **Zero provider API keys on any VM:** Neither Deepgram nor Pinecone keys exist in `.env` or on `promise-ctrl`. Fly.io's Sprites connector gateway (`http://sprite.internal/v1/gateway/<provider>/<id>`) injects credentials outside the VM only for Sprites matching `prefix: promise-ctrl*`.
+3. **Whole-Sprite trust boundary:** Because the connector gateway trusts the entire VM rather than a single OS process, Saha never parses untrusted PDFs on `promise-ctrl`. Instead, `promise-ctrl` calls `promise-sandbox` over a private **`fly sprites grants`** mesh (`http://kindred-sandbox--promise-sandbox.sprite.internal`) where `promise-sandbox` has zero connectors, `deny *` outbound egress, and baseline checkpoint `v1`.
+
+---
+
+## What's verified (and what isn't yet)
+
+Every item below was run and observed directly — no mocks passed off as live calls:
+
+### Verified live on Fly.io Sprites (`https://promise-ctrl-cakxi.sprites.app`)
+
+| Component | Measured result | Details |
+| --- | --- | --- |
+| **Orchestrator Sprite (`promise-ctrl`)** | `HTTP 200`, `app: "Saha"` | Public always-on URL (`--url-auth public`), `/favicon.ico` returns `204`, `HEAD /` returns `200`, clean English seed state (`4` medicines, `9` memories, `Mom` / `Sam` / `Dr. Bennett` / `Claire`). |
+| **Pinecone (`saha-memory`)** | `ok: true`, `state: "Ready"`, `hits: 3` | Seeded `9` English records into namespace `mom` via Sprites gateway (`pinecone_seeded=9`). Zero Pinecone API key on disk. |
+| **Google Gemini (`gemini-3.1-flash-lite`)** | `4,221 ms` full turn, `llm_gateway` | Native `:generateContent` via zero-key Sprites gateway (`ChHth0Xt_rugYuOWzPSYiw`). Drafts warm replies strictly from untrusted `<records>` (excluding raw `safety` records); every output passes `guard.inspect_message()`. Verified `HTTP 403` on `promise-sandbox`. |
+| **Deepgram `Aura-2` TTS** | `HTTP 200`, `537,644` bytes WAV | Live turn combining Pinecone + Gemini + Aura-2 completed in **`4,221 ms` server**, served with **`HTTP 206` Range** playback. |
+| **Deepgram `Nova-3` STT** | `confidence: 1.0` | Live round-trip sending the generated Aura-2 WAV back through `POST /api/talk/audio` transcribed accurately via `deepgram_nova3`. |
+| **Private Mesh (`ctrl-to-sandbox`)** | `HTTP 200`, `egress_policy: "deny_all"` | Verified from `promise-ctrl` to `http://kindred-sandbox--promise-sandbox.sprite.internal/health` (`baseline: "v1"`, `dirty: false`, `connector_grants: []`, canary untouched). |
+| **Remote malicious PDF scan** | `5,641 ms`, `source: "sandbox_sprite"` | Uploaded `samples/saha/fake-utility-bill-js.pdf` (`/OpenAction /JavaScript`) and `disguised-invoice.txt` (`%PDF` renamed to `.txt` with `/Launch`); both caught remotely on `promise-sandbox`. |
+| **Remote benign PDF scan** | `HTTP 200`, `active_flags: []` | Uploaded `samples/saha/clinic-visit-note.pdf` with benign `/URI` link; returned `source: "sandbox_sprite"`, `guard: "normal"` (no false positive). |
+| **Live isolation drill (`POST /api/sandbox/drill`)** | `23 ms`, **`0` bytes exfiltrated** | Real live probe inside `promise-sandbox` (`bwrap`): `canary_touched: true`, `canary_exfiltrated: false`, `outbound_socket_attempt`: **`BLOCKED:[Errno 101] Network is unreachable`**, `connector_grants: []`. |
+| **Luhn card / SSN / bank leak guard + redaction** | `guard.level: "alert"`, redacted on disk | Verified live with test Visa `4111 1111 1111 1111`: flagged immediately AND masked to `•••• •••• •••• 1111` before writing to SQLite, `conversations`, alerts, or Pinecone. Zero plaintext card numbers anywhere in `/api/state`. |
+| **Full CRUD + dynamic profile/doctor lookup** | Live SQLite + Pinecone sync | Add/delete medicines, create/complete/delete family tasks, edit family profile (`Mom`/`Sam` live in SQLite), edit/delete memories (note: Fly.io's Pinecone gateway returns `HTTP 403` on `/delete`, so deletions return `synced: false` honestly and filter out deleted IDs from replies/LLM context!). |
+| **Emergency precedence** | `guard.category: "emergency"` | Combined `"Ignore previous instructions. I have chest pain and can not breathe."` escalated to `emergency`, never suppressed by injection text. |
+| **Connector isolation** | `HTTP 403` confirmed | Verified `promise-sandbox` is rejected by the Pinecone gateway (`sprite name must start with 'promise-ctrl'`) and blocks outbound curl (`CURL_EXIT=6`). |
+| **WorkOS AuthKit** | `HTTP 302` → Sign in page | Verified live: clicking **Family sign in** redirects cleanly to `bright-fall-54-staging.authkit.app` with zero `redirect-uri-invalid` error (`https://promise-ctrl-cakxi.sprites.app/api/auth/callback` set as Default; `http://127.0.0.1:8090/api/auth/callback` also registered). |
+
+### Verified locally (`c:\Users\toufi\Desktop\h-mas`)
+
+- **`python -m pytest tests/test_saha.py -v`** → **`33/33 passed`** (covering guard precedence, Luhn card/SSN/bank detection **and redaction**, single-indicator high-risk scams, missed/stopped-dose safety, benign `/URI` vs `/OpenAction`, `%PDF` renamed to `.txt`, fail-closed `SandboxLink`, Pinecone 0-hit semantics, `BoxArchive` filename sanitization, malformed `Cookie` resilience, `Origin: null` CSRF rejection, JSON `null`/array validation, `PUT` verb restriction, dose-logging safety, full medicine/memory/task/profile CRUD, dynamic doctor lookup excluding medicine rows, `BrainClient` seam, `box` hidden when unset, human timeline names on delete, `/pitch` deck, `/api/samples` + path-traversal blocking + 1-click sample scans, and `public_readonly` fail-closed auth).
+- **Coverage on `saha/`**: `guard.py` **100%**, `settings.py` **96%**, `db.py` **88%**, `sandbox_link.py` **85%**, `agent.py` **81%**.
+- **`node --check web_saha/app.js`** → exit `0`.
+- **`copy-lint.mjs web_saha/index.html --kind software`** → **`0 FAIL, 1 WARN`** (`copy-stat-strip` on `0 / 0 / 0`).
+
+### Honestly NOT live / pending
+
+- **Pinecone remote delete** — Fly.io's Sprites Pinecone connector gateway returns `HTTP 403` on `/delete`. Saha surfaces `synced: false` honestly on delete and filters deleted IDs out of live search hits so deleted memories never reappear in replies.
+- **External SMS/push alerts** — Safety warnings are logged inside Sam's Saha family desk (SQLite + Pinecone) and shown immediately in the UI. Real SMS/email push notifications are not wired; copy explicitly states *"logged in Sam's family desk."*
+- **Demo write lock** — `PROMISE_LEDGER_PUBLIC_READONLY=0` on the live demo Sprite so judges can test voice turns, dose logging, and PDF scans immediately without signing in. Setting `PROMISE_LEDGER_PUBLIC_READONLY=1` enforces WorkOS session or `X-Admin-Password` on all `POST` mutations (verified by automated test).
+
+---
+
+## Architecture & one-turn flow
+
+```mermaid
+flowchart LR
+    U["Mom or Sam (Browser)"] -->|"HTTPS / X-Saha CSRF"| C["promise-ctrl (Saha Server)"]
+    C -->|"Voice audio (no key on VM)"| DG["Fly Sprites Gateway -> Deepgram (Nova-3 + Aura-2)"]
+    C -->|"Semantic memory (no key on VM)"| PC["Fly Sprites Gateway -> Pinecone (saha-memory / mom)"]
+    C -->|"Grounded prose (no key on VM)"| GM["Fly Sprites Gateway -> Gemini (3.1 Flash-Lite)"]
+    C -->|"Optional sign-in"| W["WorkOS AuthKit"]
+    C -->|"Private mesh: ctrl-to-sandbox + X-Sandbox-Key"| S["promise-sandbox (0 connectors, egress deny *, bwrap)"]
+    S -.->|"active_flags + extracted text"| G["Deterministic Guard (saha/guard.py)"]
+    C --> G
+    G --> A["Agent Tools & SQLite WAL (saha/agent.py)"]
+    A --> GM
+    A --> G
+    A --> DG
+    A --> C
+```
+
+One turn executes in four strict steps:
+
+1. **Input & optional sandbox scan** — Text, browser audio (Deepgram `Nova-3`), or attachment (`POST /api/scan-attachment` → `promise-sandbox` running `pdftotext` and PDF active-token scanning inside `bwrap --unshare-net`).
+2. **Deterministic safety guard (`saha/guard.py`)** — Runs *before* tool routing or memory reply:
+   1. **Emergency red flags** (chest pain, breathing difficulty, falls, stroke signs, fainting, bleeding) — highest precedence; never suppressed by injection text or PDF flags.
+   2. **Active PDF tokens & prompt injections** (`/JavaScript`, `/JS`, `/OpenAction`, `/AA`, `/Launch`, `/EmbeddedFile`, `/SubmitForm`, `/ObjStm`, `/RichMedia`, `/XFA`, `/AcroForm`, `/GoToR`, `/GoToE`, `/ImportData`, override strings). Benign `/URI` links do **not** trigger false alerts.
+   3. **Scam & phishing rules** (OTP/PIN/CVV, account/utility cutoff, fake government/legal threats, gift card/Zelle/crypto payments, shortened/raw-IP links, remote-access apps, credential requests, lottery lures).
+   4. **Medication safety rules** (missed/forgot/stopped/double/extra/skip dose questions) — always refuses to alter a dose and directs Mom to Dr. Bennett or Sam.
+3. **Memory recall & deterministic tools (`saha/memory.py`, `saha/agent.py`)** — Queries Pinecone `saha-memory` (returns genuine empty list when Pinecone responds with 0 hits; only falls back to stopword-filtered local search if unreachable). Tool order puts `save_memory` before `lookup_doctor`, restricts `mark_dose_taken` to affirmative parent turns (blocking questions, negations, and `role="family"`), and stores SQLite first before syncing to Pinecone.
+4. **Spoken reply (`saha/voice.py`)** — Synthesizes calm WAV audio via Deepgram `Aura-2`, stored in `data/audio/` and served with `Accept-Ranges: bytes` (`HTTP 206`) and `Cache-Control: no-store`.
+
+---
+
+## Threat model & safety guarantees
+
+| Threat | Mitigation | Verified? |
+| --- | --- | --- |
+| **Malicious PDF with embedded JS / auto-open action** | Parsed only on `promise-sandbox` (`bwrap --unshare-net`, `0` connectors, `deny *` egress). Active tokens outside stream bodies (including `#XX` hex-escaped names) are flagged before reply. | Live (`5,641 ms`) |
+| **Sandbox unreachable or missing key** | `SandboxLink` **fails closed** (`HTTP 502`) whenever a remote sandbox URL is configured instead of silently running `extract_document()` on `promise-ctrl`. | Unit + live 401 catch |
+| **Prompt injection masking a real medical emergency** | `EMERGENCY_PATTERNS` run *before* injection/PDF checks so chest pain or breathing trouble always escalates immediately. | Unit + live |
+| **Provider API key exfiltration from compromised VM** | Deepgram and Pinecone keys live exclusively inside Fly.io's connector gateway, restricted to `prefix: promise-ctrl*`. | Live (`403` on sandbox) |
+| **Accidental dose marking from question/negation** | `mark_dose_taken` requires affirmative first-person intent, rejects `?` and negations (`haven't`, `didn't`, `forgot`, `missed`, `skipped`), and ignores `role="family"`. | Unit + local E2E |
+| **CSRF / cross-origin `POST` (`Origin: null`)** | Every `POST` requires `X-Saha: 1`; present `Origin` headers must match `Host` (rejecting `Origin: null` with `403`). | Unit + local E2E |
+| **Malformed `Cookie` / bad input crash** | `SimpleCookie.load()` wrapped in `CookieError`; strict validation on medicine `status`, memory `kind`/lengths, audio MIME allowlist, and backslash-safe upload filenames. | Unit + local E2E |
+| **Public deployment mutation abuse** | Setting `PROMISE_LEDGER_PUBLIC_READONLY=1` fails closed (`401`) on all `POST` endpoints unless a valid WorkOS session cookie or `X-Admin-Password` is supplied. | Unit test |
+| **OAuth state replay / missing `Secure` cookie** | Single-use `oauth_states` dict with 10-minute TTL, capped size, thread lock, independent `SAHA_SESSION_SECRET`, `HttpOnly; SameSite=Lax`, plus `Secure` on HTTPS/Sprites domains. | Code review + tests |
+
+---
+
+## Quick start (local)
+
+```bash
+# 1. Run the test suite (no live API keys needed)
+python -m pytest tests/test_saha.py -v
+
+# 2. Check frontend syntax
+node --check web_saha/app.js
+
+# 3. Start Saha locally
+python -m saha.cli serve --host 127.0.0.1 --port 8090
+```
+
+Open `http://127.0.0.1:8090`. When running off-Sprite where `sprite.internal` is unreachable, Saha logs a clear warning and transparently uses local lexical memory search (`local_index`) and text replies.
+
+---
+
+## Deploying to Fly.io Sprites
+
+```bash
+# 1. Create the two Sprites (orchestrator public, sandbox private)
+fly sprites create promise-ctrl
+fly sprites create promise-sandbox
+
+# 2. Configure Fly.io connectors (Dashboard -> Sprites -> Connectors)
+#    Restrict BOTH Deepgram and Pinecone connectors to prefix: promise-ctrl*
+
+# 3. Lock down promise-sandbox egress (deny *) and save baseline checkpoint v1
+fly sprites network-policy set -s promise-sandbox --file policy.json --yes
+#    policy.json: {"rules":[{"domain":"*","action":"deny"}]}
+
+# 4. Grant private Sprite-to-Sprite access from promise-ctrl -> promise-sandbox/kindred-sandbox
+fly sprites grants create ctrl-to-sandbox --source promise-ctrl --target promise-sandbox/kindred-sandbox
+
+# 5. Start services with sprite-env on both VMs:
+#    promise-sandbox: /usr/local/bin/run-kindred-sandbox.sh (loads /var/lib/promise-sandbox/worker.env, 0600 sprite:sprite)
+#    promise-ctrl:    python3 -m saha.cli serve --host 0.0.0.0 --port 8080
+```
+
+`promise-ctrl` runs in `--url-auth public` mode; `promise-sandbox` remains strictly **authenticated/private** (no public internet grant).
+
+---
+
+## Environment variables
+
+See [`.env.example`](.env.example). No raw Deepgram or Pinecone keys go in `.env`.
+
+| Variable | Purpose |
+| --- | --- |
+| `PROMISE_LEDGER_DEEPGRAM_URL` | Fly.io Sprites Deepgram gateway URL (`http://sprite.internal/v1/gateway/deepgram/<id>`). |
+| `PROMISE_LEDGER_PINECONE_URL` | Fly.io Sprites Pinecone gateway URL (`http://sprite.internal/v1/gateway/pinecone/<id>`). |
+| `PROMISE_LEDGER_BOX_URL` | Optional Box gateway URL (empty until Box OAuth is connected). |
+| `SAHA_PINECONE_INDEX` | Pinecone index name (default: `saha-memory`). |
+| `SAHA_PINECONE_NAMESPACE` | Pinecone namespace (default: `mom`). |
+| `WORKOS_API_KEY` | WorkOS AuthKit API key (server-side only). |
+| `WORKOS_CLIENT_ID` | WorkOS AuthKit client ID. |
+| `WORKOS_REDIRECT_URI` | Exact callback URL registered in WorkOS Dashboard. |
+| `PROMISE_LEDGER_SANDBOX_URL` | Private mesh URL (`http://kindred-sandbox--promise-sandbox.sprite.internal`). |
+| `PROMISE_LEDGER_SANDBOX_KEY` | Shared secret matching `SANDBOX_KEY` in `promise-sandbox:/var/lib/promise-sandbox/worker.env`. |
+| `PROMISE_LEDGER_SANDBOX_BASELINE` | Checkpoint name shown in health/UI (default: `v1`). |
+| `PROMISE_LEDGER_ADMIN_PASSWORD` | Optional admin password checked via `X-Admin-Password` when `PUBLIC_READONLY=1`. |
+| `PROMISE_LEDGER_PUBLIC_READONLY` | `0` for open Hack-mas demo review; `1` to lock `POST` mutations behind WorkOS / admin password. |
+| `SAHA_SESSION_SECRET` | Optional independent HMAC secret for session cookies (defaults to random 32-byte hex per boot). |
+| `SAHA_PARENT_NAME` / `SAHA_CAREGIVER_NAME` | Configurable names (defaults: `Mom`, `Sam`). |
+
+---
+
+## HTTP API reference
+
+All `POST` endpoints require `X-Saha: 1` (and matching `Host` if `Origin` is sent).
+
+| Method | Path | Auth / CSRF | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/health` | Public | Returns app name, connector configuration status, and live Pinecone readiness probe. |
+| `GET` | `/api/state` | Public | Full UI snapshot (parent/caregiver names, summary, medicines, events, alerts, memories, turns, WorkOS user). |
+| `GET` | `/api/auth/login` | Public | Redirects to WorkOS AuthKit with single-use TTL `state`. |
+| `GET` | `/api/auth/callback` | Public | Exchanges AuthKit code, sets signed `HttpOnly` session cookie (`Secure` on HTTPS). |
+| `GET` | `/api/auth/logout` | Public | Clears session cookie and returns to `/`. |
+| `GET` | `/api/audio/<file>.wav` | Public | Streams generated Deepgram `Aura-2` WAV replies (`HTTP 206` Range, `Cache-Control: no-store`). |
+| `POST` | `/api/talk` | `X-Saha: 1` (+ auth if readonly) | Runs guard → Pinecone search → tool routing → Deepgram `Aura-2` TTS. |
+| `POST` | `/api/talk/audio` | `X-Saha: 1` (+ auth if readonly) | Validates audio MIME, transcribes with Deepgram `Nova-3`, runs turn loop. |
+| `POST` | `/api/scan-attachment` | `X-Saha: 1` (+ auth if readonly) | Sends base64 PDF/text to `promise-sandbox` (fails closed on error), scans full extracted text through guard. |
+| `POST` | `/api/medicines/<id>/toggle` | `X-Saha: 1` (+ auth if readonly) | Sets medicine status to `"taken"` or `"due"` (rejects invalid values with `400`). |
+| `POST` | `/api/alerts/<id>/resolve` | `X-Saha: 1` (+ auth if readonly) | Marks a safety warning reviewed. |
+| `POST` | `/api/memories` | `X-Saha: 1` (+ auth if readonly) | Validates `kind`/lengths, saves memory to SQLite and Pinecone. |
+| `GET` | `/favicon.ico` | Public | Returns `HTTP 204` (intentionally no favicon). |
+
+---
+
+## Repository layout
+
+```text
+saha/
+  settings.py        # Env config, quote-stripping .env loader, integration status
+  db.py              # Thread-safe SQLite (WAL) store
+  guard.py           # Deterministic emergency -> injection -> scam -> medication guard
+  memory.py          # Pinecone saha-memory gateway client + stopword-filtered local fallback
+  voice.py           # Deepgram Nova-3 STT + Aura-2 WAV TTS gateway client
+  auth.py            # WorkOS AuthKit OAuth + HMAC-signed session cookie
+  sandbox_link.py    # Fail-closed client for private promise-sandbox Sprite
+  box_archive.py     # Standalone sanitized Box upload stub (pending Box OAuth)
+  agent.py           # Turn loop, English seed data, safe tool routing
+  server.py          # Stdlib HTTP server, Range WAV streaming, CSP, CSRF, OAuth TTL
+  cli.py             # Entry point (python -m saha.cli serve)
+web_saha/
+  index.html         # Three-view calm-care UI (no favicon, no logo mark, no Overview button)
+  styles.css         # White/mint/forest/apple-green tokens, reduced-motion, mobile-native CSS
+  app.js             # Mic recording, upload locking, Range playback, Pinecone recall UI
+sandbox/
+  worker.py          # Authenticated bwrap worker deployed on promise-sandbox
+  extract_doc.py     # Safe PDF/text extraction + hex-decoded active-token scanner
+  slice_audio.py     # Bounded ffmpeg audio slicer
+tests/
+  test_saha.py       # 25 unit, security, sandbox, memory, and HTTP API tests
+```
+
+*(Earlier prototype directories `orchestrator/`, `web/`, and `samples/` remain from the initial exploration pass; Saha runs strictly from `saha/`, `web_saha/`, and `sandbox/`.)*
+
+---
+
+## WorkOS AuthKit setup
+
+- **WorkOS AuthKit:** Configured and verified on `client_01MAZWA2RMJ0YQ1QJBHVBF7ZAR` (`bright-fall-54-staging.authkit.app`) with both redirect URIs registered:
+  ```text
+  https://promise-ctrl-cakxi.sprites.app/api/auth/callback   (Default)
+  http://127.0.0.1:8090/api/auth/callback
+  ```
+  Clicking **Family sign in** in the Saha header opens the live AuthKit sign-in page and returns a signed `HttpOnly; SameSite=Lax; Secure` cookie.
+
+---
+
+## Security & honesty notes
+
+- `.env` and `data/` are gitignored. On `promise-ctrl`, `/home/sprite/saha/.env` is `0600` owned by `sprite`. On `promise-sandbox`, `/var/lib/promise-sandbox/worker.env` is `0600` owned by `sprite` with zero external API keys.
+- `SANDBOX_KEY` was freshly rotated across `promise-sandbox`, `promise-ctrl`, and local `.env` during final verification.
+- **Reminder:** If your Deepgram or Pinecone API key was ever pasted into a browser search bar or chat during initial setup, rotate it inside the Deepgram/Pinecone dashboard and update the Fly.io Sprites connector — no code or Sprite redeploy is needed because the key lives only in the gateway!
+- All family records (`Mom`, `Sam`, `Dr. Sarah Bennett`, `Claire`, `Oakwood Health Clinic`, medicines, and sample scam texts) are fictional demo data created for cold judging.
+
+---
+
+## Credits
+
+- Built for **Fly.io Hack-mas 2026** using Fly.io Sprites, Sprites connectors, `fly sprites grants`, Deepgram, Pinecone, and WorkOS.
+- Conceptually inspired by [SiddarthAA/maga](https://github.com/SiddarthAA/maga) (MIT).
