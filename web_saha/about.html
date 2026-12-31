@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <title>About Saha — Architecture &amp; Judge Guide</title>
+  <meta name="description" content="Live architectural guide to Saha for Fly.io Hack-mas 2026 judges: two-Sprite trust boundary, real per-scan checkpoint restore, hard AI limits, and live connector telemetry.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;500;600;700&family=Fraunces:opsz,SOFT,wght@9..144,50,500..700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <div class="wrap topbar__inner">
+      <a class="brand" href="/" style="text-decoration:none">Saha</a>
+      <nav class="nav" aria-label="Primary">
+        <a class="nav__link" href="/">Mom's day</a>
+        <a class="nav__link" href="/#talk">Talk &amp; protect</a>
+        <a class="nav__link" href="/#memory">Memory &amp; system</a>
+        <a class="nav__link is-active" href="/about">About</a>
+        <a class="nav__link" href="/pitch">Pitch</a>
+      </nav>
+      <div class="topbar__right">
+        <a class="btn btn--soft btn--compact" href="/#talk">Try live demo</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="wrap main">
+    <section class="view is-visible" aria-labelledby="about-h1">
+      <div class="day-hero">
+        <div class="day-hero__copy">
+          <h1 id="about-h1">How Saha decides</h1>
+          <p class="day-brief">A transparent architectural guide for Fly.io Hack-mas 2026 judges. Every status pill, connector count, keyterm, and decision below is read live from <code>/api/health</code> and <code>/api/control-room</code>, with zero hardcoded figures.</p>
+          <div class="hero-actions">
+            <a class="btn btn--primary" href="/#talk">Test voice &amp; PDFs</a>
+            <a class="btn btn--soft" href="/#memory">Open Control Room</a>
+            <a class="btn btn--soft" href="/pitch">View 9-slide Pitch</a>
+          </div>
+        </div>
+        <div class="day-metrics" id="about-kpis" aria-label="Live runtime metrics">
+          <div class="metric">
+            <span class="metric__val mono" id="ab-connectors">...</span>
+            <span class="metric__lbl">live connectors</span>
+          </div>
+          <div class="metric">
+            <span class="metric__val mono" id="ab-turns">...</span>
+            <span class="metric__lbl">turns logged</span>
+          </div>
+          <div class="metric">
+            <span class="metric__val mono" id="ab-blocks">...</span>
+            <span class="metric__lbl">fixed-rule blocks</span>
+          </div>
+        </div>
+        <div class="arch-strip" aria-label="Live two-Sprite status">
+          <span class="arch-node">
+            <strong class="mono">promise-ctrl</strong>
+            <span id="ab-ctrl-summary">Checking live connector gateway...</span>
+          </span>
+          <span class="arch-arrow" aria-hidden="true">→</span>
+          <span class="arch-node arch-node--lock">
+            <span style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <strong class="mono">promise-sandbox</strong>
+              <span id="ab-sb-pill" class="pill pill--neutral mono">Checking...</span>
+            </span>
+            <span id="ab-sb-detail">0 connectors · egress deny * · bwrap jail · checkpoint restore per scan</span>
+          </span>
+        </div>
+      </div>
+
+      <div class="surface-card">
+        <div class="card-head">
+          <h2>Why this requires Fly.io Sprites</h2>
+          <span class="muted">Five primitives a stateless function cannot replicate</span>
+        </div>
+        <div class="cr-boundaries">
+          <div class="cr-bound-row">
+            <div class="cr-bound-name">1. Two-Sprite privilege split (promise-ctrl vs. promise-sandbox)</div>
+            <div class="muted">Fly's connector gateway authorizes an entire VM by name prefix (<code>promise-ctrl*</code>). Parsing untrusted PDFs on a separate Sprite with zero connectors guarantees a compromised parser still gets <code>HTTP 403</code> from every gateway.</div>
+          </div>
+          <div class="cr-bound-row">
+            <div class="cr-bound-name">2. Zero API keys on disk</div>
+            <div class="muted">Deepgram, Pinecone, Google Gemini, and Box OAuth tokens live exclusively in Fly.io's Sprites gateway (<code>http://sprite.internal/v1/gateway/...</code>). Keys rotate in dashboards without touching a VM or repo.</div>
+          </div>
+          <div class="cr-bound-row">
+            <div class="cr-bound-name">3. Private Sprite-to-Sprite mesh + deny-all egress</div>
+            <div class="muted"><code>promise-sandbox</code> has no public URL and <code>egress: deny *</code>. Only <code>promise-ctrl</code> reaches it via <code>fly sprites grants</code> (<code>ctrl-to-sandbox</code>) with a shared <code>X-Sandbox-Key</code>.</div>
+          </div>
+          <div class="cr-bound-row">
+            <div class="cr-bound-name">4. Real per-scan Sprite checkpoint restore</div>
+            <div class="muted">After extracting an untrusted PDF inside <code>bwrap --unshare-net</code>, <code>promise-ctrl</code> triggers <code>POST /reset</code> on <code>promise-sandbox</code>, calling <code>sprite-env checkpoints restore</code> back to the clean baseline and waiting until <code>/health</code> reports <code>dirty: false</code>.</div>
+          </div>
+          <div class="cr-bound-row">
+            <div class="cr-bound-name">5. Persistent family SQLite surviving idle sleep</div>
+            <div class="muted">Mom's daily schedule, family profile, timeline, and open warnings live on <code>promise-ctrl</code>'s Linux disk across sleeps, costing pennies between morning and evening check-ins.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="surface-card">
+        <div class="card-head">
+          <h2>Hard boundaries: AI proposes, code decides</h2>
+          <span class="muted">Every component's authority and hard limit (live from /api/control-room)</span>
+        </div>
+        <div id="ab-boundaries" class="cr-boundaries">
+          <p class="muted">Loading live boundaries...</p>
+        </div>
+      </div>
+
+      <div class="surface-card">
+        <div class="card-head">
+          <h2>Live integrations</h2>
+          <span class="muted">Probed directly from /api/health</span>
+        </div>
+        <div id="ab-integrations" class="integrations-grid integrations-grid--6">
+          <p class="muted">Loading live connector status...</p>
+        </div>
+      </div>
+
+      <div class="surface-card">
+        <div class="card-head">
+          <h2>Live Deepgram Nova-3 priming &amp; decision log</h2>
+          <span class="muted">Dynamic domain terms + real measured latencies</span>
+        </div>
+        <div class="cr-sub" style="margin-top:0">
+          <span class="chip-label">Nova-3 keyterms currently primed from Mom's schedule &amp; memory</span>
+          <div id="ab-keyterms" class="cr-terms"></div>
+        </div>
+        <div class="cr-sub">
+          <span class="chip-label">Recent live decisions</span>
+          <div id="ab-decisions" class="cr-decisions"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer__inner">
+      <span>Saha — voice companion built for Fly.io Hack-mas 2026</span>
+      <span>Powered by Deepgram, Pinecone, Gemini, Box, WorkOS, and Fly.io Sprites</span>
+    </div>
+  </footer>
+
+  <script src="/about.js"></script>
+</body>
+</html>

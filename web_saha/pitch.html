@@ -29,7 +29,7 @@
         <span class="corner-bracket br" aria-hidden="true"></span>
         <p class="nb-label nb-label-pink hero-label">Pitch · 01</p>
         <h1 class="nb-heading-xl hero-title">Hi, I’m Saha</h1>
-        <p class="hero-subtitle">A calm voice companion for an aging parent — running on two isolated Fly.io Sprites with zero API keys on disk.</p>
+        <p class="hero-subtitle">A voice companion for an aging parent — running on two isolated Fly.io Sprites with zero API keys on disk.</p>
         <div class="deco-yellow-tab" aria-hidden="true">DEC 26 – JAN 1</div>
       </div>
     </section>
@@ -83,8 +83,8 @@
           <span class="nb-label nb-label-pink">Deepgram</span>
           <span class="nb-label nb-label-blue">Pinecone</span>
           <span class="nb-label nb-label-green">Gemini 3.1</span>
-          <span class="nb-label nb-label-yellow">WorkOS</span>
-          <span class="nb-label nb-label-cream">2 Sprites</span>
+          <span class="nb-label nb-label-yellow">Box Vault</span>
+          <span class="nb-label nb-label-cream">WorkOS · 2 Sprites</span>
         </div>
       </div>
     </section>
@@ -93,7 +93,7 @@
     <section class="slide slide-5" data-slide="4" aria-label="Slide 5: One Input, Safe Outcome">
       <div class="slide-inner">
         <p class="nb-label nb-label-yellow">One Turn</p>
-        <h2 class="nb-heading-lg">Give this. Get calm safety.</h2>
+        <h2 class="nb-heading-lg">From voice or PDF to safe action</h2>
         <div class="giveget">
           <ul class="give-pills">
             <li class="nb-card-small bg-pink">Voice note (mic / WAV)</li>
@@ -104,7 +104,7 @@
           <span class="fat-arrow" aria-hidden="true">→</span>
           <div class="nb-card out-box bg-green tilt-slight-r">
             <span class="nb-label">Verified Output</span>
-            <strong>Calm voice reply + family desk alert</strong>
+            <strong>Spoken reply + family desk alert</strong>
             <p class="nb-mono">HTTP 206 Aura-2 WAV · card redacted · 0 bytes exfiltrated</p>
           </div>
         </div>
@@ -149,8 +149,8 @@
           </li>
           <li class="wf-card bg-green wf-out">
             <span class="wf-num">07</span>
-            <strong>Family Desk</strong>
-            <p>Masked warning, task, timeline &amp; WorkOS access.</p>
+            <strong>Box &amp; Family Desk</strong>
+            <p>Non-deletable Box archive, masked alert &amp; WorkOS access.</p>
           </li>
         </ol>
       </div>
@@ -160,13 +160,13 @@
     <section class="slide slide-7" data-slide="6" aria-label="Slide 7: Live Connectors">
       <div class="slide-inner slide-wide">
         <p class="nb-label nb-label-pink">Fly.io Sprites Gateway</p>
-        <h2 class="nb-heading-lg">Every live service. Zero keys on disk.</h2>
+        <h2 class="nb-heading-lg">Six live connectors, zero keys on disk</h2>
         <div class="conn-grid">
           <article class="nb-card-small conn-card">
             <span class="icon-sq bg-pink">D</span>
             <div>
               <strong>Deepgram</strong>
-              <p><code>Nova-3</code> STT (<code>conf 1.0</code>) + <code>Aura-2</code> calm WAV playback (<code>HTTP 206</code>).</p>
+              <p><code>Nova-3</code> STT (<code>conf 1.0</code>) + <code>Aura-2</code> spoken WAV playback (<code>HTTP 206</code>).</p>
             </div>
           </article>
           <article class="nb-card-small conn-card">
@@ -198,10 +198,10 @@
             </div>
           </article>
           <article class="nb-card-small conn-card">
-            <span class="icon-sq bg-pink">F</span>
+            <span class="icon-sq bg-pink">B</span>
             <div>
-              <strong>promise-ctrl</strong>
-              <p>Auto-sleeps at <code>$0/hr</code> idle CPU, wakes on demand, serves live app + pitch deck.</p>
+              <strong>Box Care Vault</strong>
+              <p>OAuth gateway (<code>no delete</code>). Scans <code>SahaCareLog/Inbox</code> PDFs &amp; archives reviews/alerts. Denied <code>403</code> on sandbox.</p>
             </div>
           </article>
         </div>
@@ -218,19 +218,19 @@
             <span class="stat-dot bg-pink" aria-hidden="true"></span>
             <p class="stat-num">0 B</p>
             <strong>Exfiltrated</strong>
-            <p class="nb-mono">Live <code>/drill</code> blocked <code>1.1.1.1:443</code> in 18–23 ms (<code>Errno 101</code>).</p>
+            <p class="nb-mono">6-probe <code>bwrap</code> drill blocked egress in ~64 ms + checkpoint restore per scan.</p>
           </div>
           <div class="nb-card-small stat-card bg-yellow tilt-slight-r">
             <span class="stat-dot bg-blue" aria-hidden="true"></span>
-            <p class="stat-num">4.2 s</p>
+            <p class="stat-num">~5 s</p>
             <strong>Full live turn</strong>
-            <p class="nb-mono">Pinecone + Gemini 3.1 + Deepgram Aura-2 WAV.</p>
+            <p class="nb-mono">Nova-3 keyterms + Pinecone + Gemini 3.1 + Aura-2 WAV.</p>
           </div>
           <div class="nb-card-small stat-card bg-blue tilt-slight-l">
             <span class="stat-dot bg-green" aria-hidden="true"></span>
-            <p class="stat-num">32/32</p>
+            <p class="stat-num">54/54</p>
             <strong>Tests passing</strong>
-            <p class="nb-mono">Guard 100%, Luhn redaction, CRUD, fail-closed sandbox.</p>
+            <p class="nb-mono">Guard 99%, redaction, Box IDOR, Nova-3 keyterms, checkpoint reset.</p>
           </div>
           <div class="nb-card-small stat-card bg-pink tilt-slight-r">
             <span class="stat-dot bg-yellow" aria-hidden="true"></span>
@@ -239,7 +239,7 @@
             <p class="nb-mono">Benign PDFs, JS payloads, spoofed <code>.txt</code>, card/SSN phish.</p>
           </div>
         </div>
-        <p class="nb-mono proof-foot">Card numbers masked to <code>•••• •••• •••• 1111</code> before SQLite &amp; Pinecone storage · 0 plaintext secrets anywhere.</p>
+        <p class="nb-mono proof-foot">Cards, SSNs, IBANs, and OTP/PIN/CVV codes are masked before SQLite, Pinecone, and Box storage · 0 API keys on disk.</p>
       </div>
     </section>
 

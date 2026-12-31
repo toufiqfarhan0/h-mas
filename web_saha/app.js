@@ -7,6 +7,10 @@
     mediaRecorder: null,
     audioChunks: [],
     inFlight: false,
+    handsFree: false,
+    hfStream: null,
+    hfCtx: null,
+    hfRaf: 0,
   };
 
   const CSRF = { "X-Saha": "1" };
@@ -83,31 +87,80 @@
     const guardLvl = (turn.guard?.level || "safe").toLowerCase();
     const brain = brainLabel(turn);
     const hitsCount = (turn.hits || []).length;
-    const pipe = el("div", { class: "pipe-strip", "aria-label": "Turn pipeline" }, [
-      el("div", { class: `pipe-step ${guardLvl === "safe" ? "pipe-step--good" : "pipe-step--alert"}` }, [
-        el("span", { class: "pipe-step__k", text: "1 Guard" }),
-        el("span", { class: "pipe-step__v", text: guardLvl === "safe" ? "Safe" : guardLvl.toUpperCase() }),
-      ]),
-      el("div", { class: `pipe-step ${turn.memory_source === "pinecone_gateway" ? "pipe-step--good" : ""}` }, [
-        el("span", { class: "pipe-step__k", text: "2 Memory" }),
-        el("span", { class: "pipe-step__v", text: `${turn.memory_source === "pinecone_gateway" ? "Pinecone" : "Local"} · ${hitsCount}` }),
-      ]),
-      el("div", { class: `pipe-step ${brain.cls === "good" ? "pipe-step--good" : brain.cls === "alert" ? "pipe-step--alert" : ""}` }, [
-        el("span", { class: "pipe-step__k", text: "3 Brain" }),
-        el("span", { class: "pipe-step__v", text: brain.label }),
-      ]),
-      el("div", { class: `pipe-step ${turn.voice_source === "deepgram_aura2" ? "pipe-step--good" : ""}` }, [
-        el("span", { class: "pipe-step__k", text: "4 Voice" }),
-        el("span", { class: "pipe-step__v", text: turn.voice_source === "deepgram_aura2" ? "Aura-2" : "Text" }),
-      ]),
-    ]);
+    const sb = turn.sandbox || turn.tool?.sandbox || null;
+    const stt = turn.stt || turn.tool?.stt || null;
+    const boxInfo = turn.box_report || turn.tool?.box_report || turn.tool?.box_archive || null;
+    const timings = turn.tool?.timings_ms || {};
+
+    const steps = [];
+    if (sb?.source) {
+      const sbClean = sb.canary_untouched !== false && (sb.active_flags || []).length === 0;
+      const sbLabel = sb.source === "sandbox_sprite"
+        ? `${sb.bwrap_used ? "bwrap" : "sandbox"} · ${sb.baseline || "baseline"}${sb.elapsed_ms ? ` · ${sb.elapsed_ms} ms` : ""}`
+        : "Local scan";
+      steps.push({ k: "Sandbox", v: sbLabel, cls: sbClean ? "pipe-step--good" : "pipe-step--alert" });
+    }
+    steps.push({
+      k: "Guard",
+      v: guardLvl === "safe" ? "Safe" : guardLvl.toUpperCase(),
+      cls: guardLvl === "safe" ? "pipe-step--good" : "pipe-step--alert",
+    });
+    steps.push({
+      k: "Memory",
+      v: `${turn.memory_source === "pinecone_gateway" ? "Pinecone" : "Local"} · ${hitsCount}`,
+      cls: turn.memory_source === "pinecone_gateway" ? "pipe-step--good" : "",
+    });
+    steps.push({
+      k: "Brain",
+      v: brain.label,
+      cls: brain.cls === "good" ? "pipe-step--good" : brain.cls === "alert" ? "pipe-step--alert" : "",
+    });
+    steps.push({
+      k: "Voice",
+      v: turn.voice_source === "deepgram_aura2" ? "Aura-2" : "Text",
+      cls: turn.voice_source === "deepgram_aura2" ? "pipe-step--good" : "",
+    });
+    if (boxInfo?.archived) {
+      steps.push({ k: "Box", v: "Archived", cls: "pipe-step--good" });
+    }
+    if (sb?.checkpoint_reset?.restored) {
+      const cr = sb.checkpoint_reset;
+      const sec = (Number(cr.reset_ms || 0) / 1000).toFixed(1);
+      steps.push({ k: "Reset", v: `${cr.baseline || sb.baseline || "baseline"} · ${sec}s`, cls: "pipe-step--good" });
+    }
+
+    const pipe = el(
+      "div",
+      { class: "pipe-strip", "aria-label": "Turn pipeline" },
+      steps.map((s, idx) =>
+        el("div", { class: `pipe-step ${s.cls}`.trim() }, [
+          el("span", { class: "pipe-step__k", text: `${idx + 1} ${s.k}` }),
+          el("span", { class: "pipe-step__v", text: s.v }),
+        ])
+      )
+    );
     target.appendChild(pipe);
 
-    if (guardLvl !== "safe" || turn.sandbox?.source) {
+    const boxArchived = Boolean(boxInfo?.archived);
+    if (guardLvl !== "safe" || sb?.source || stt?.text || boxArchived) {
       const metaRow = el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" }, [
         ...(guardLvl !== "safe" ? [guardPill(turn.guard)] : []),
-        ...(turn.sandbox?.source
-          ? [el("span", { class: "pill pill--neutral", text: turn.sandbox.source === "sandbox_sprite" ? "Sandbox Sprite" : "Local scan" })]
+        ...(stt?.text
+          ? [el("span", {
+              class: "pill pill--good",
+              text: `Nova-3 STT · conf ${Number(stt.confidence || 0).toFixed(2)}${stt.keyterms_used ? ` · ${stt.keyterms_used} keyterms` : ""}`,
+            })]
+          : []),
+        ...(sb?.source
+          ? [el("span", {
+              class: `pill ${sb.canary_untouched === false ? "pill--alert" : "pill--neutral"}`,
+              text: sb.source === "sandbox_sprite"
+                ? `Sandbox ${sb.baseline || "baseline"} · canary ${sb.canary_untouched === false ? "ALERT" : "clean"}${sb.checkpoint_reset?.restored ? ` · restored ${(Number(sb.checkpoint_reset.reset_ms || 0) / 1000).toFixed(1)}s` : " · wiped"}`
+                : "Local scan",
+            })]
+          : []),
+        ...(boxArchived
+          ? [el("span", { class: "pill pill--good", text: `Box: ${boxInfo.folder || "SahaCareLog"}` })]
           : []),
       ]);
       target.appendChild(metaRow);
@@ -115,7 +168,7 @@
     target.appendChild(el("p", { class: "reply-text", text: turn.reply }));
 
     if (turn.audio_url && String(turn.audio_url).startsWith("/api/audio/")) {
-      const audio = el("audio", { controls: "", preload: "auto", src: turn.audio_url });
+      const audio = el("audio", { controls: "", preload: "metadata", src: turn.audio_url });
       target.appendChild(audio);
       audio.play().catch(() => {});
     }
@@ -124,7 +177,7 @@
       target.appendChild(el("div", { class: "muted", text: `Guard: ${turn.guard.reasons.join(" · ")}` }));
     }
 
-    for (const h of (turn.hits || []).slice(0, 2)) {
+    for (const h of (turn.hits || []).slice(0, 3)) {
       target.appendChild(
         el("div", { class: "mem-hit" }, [
           el("div", { style: "display:flex;justify-content:space-between;gap:8px;font-weight:600" }, [
@@ -135,6 +188,36 @@
         ])
       );
     }
+
+    // Collapsible forensic trace (connector timings, sandbox proof, Box ID)
+    const timingParts = Object.entries(timings)
+      .filter(([, v]) => typeof v === "number")
+      .map(([k, v]) => `${k}: ${v} ms`);
+    const traceLines = [];
+    if (timingParts.length) traceLines.push(`Timings — ${timingParts.join(" · ")}`);
+    if (sb?.source) {
+      const rst = sb.checkpoint_reset?.restored
+        ? `checkpoint_restored=${sb.checkpoint_reset.baseline} (${sb.checkpoint_reset.reset_ms} ms)`
+        : `tempdir_wiped=${sb.tempdir_wiped !== false}`;
+      traceLines.push(
+        `Sandbox — ${sb.filename || "file"} · method=${sb.method || "extract"} · bwrap=${Boolean(sb.bwrap_used)} · egress=${sb.egress_policy || "deny_all"} · flags=${(sb.active_flags || []).join(", ") || "none"} · ${rst}`
+      );
+      if (sb.redacted_preview) traceLines.push(`Redacted extract — ${sb.redacted_preview}`);
+    }
+    if (stt?.keyterms_used) {
+      traceLines.push(`Nova-3 keyterms (${stt.keyterms_used}) — ${(stt.keyterms || []).join(", ")}`);
+    }
+    if (boxArchived) {
+      traceLines.push(`Box vault — ${boxInfo.folder || "SahaCareLog"}/${boxInfo.filename || ""} (id ${boxInfo.file_id || "ok"}, policy=${boxInfo.immutable_policy || "gateway_no_delete"})`);
+    }
+    if (traceLines.length) {
+      const det = el("details", { class: "forensic-trace" }, [
+        el("summary", { text: "Show forensic trace" }),
+        el("div", { class: "forensic-trace__body mono" }, traceLines.map((line) => el("div", { text: line }))),
+      ]);
+      target.appendChild(det);
+    }
+
     if (target.id === "latest-reply") {
       const lat = document.getElementById("reply-latency");
       if (lat) lat.textContent = `${turn.latency_ms} ms`;
@@ -379,7 +462,7 @@
         el("p", { class: "conv-item__a", text: c.reply }),
       ]);
       if (c.audio_url && String(c.audio_url).startsWith("/api/audio/")) {
-        card.appendChild(el("audio", { controls: "", preload: "metadata", src: c.audio_url }));
+        card.appendChild(el("audio", { controls: "", preload: "none", src: c.audio_url }));
       }
       list.appendChild(card);
     }
@@ -388,7 +471,9 @@
   function renderMemoryAndSystem(d) {
     const grid = document.getElementById("integrations-grid");
     grid.innerHTML = "";
-    for (const info of Object.values(d.integrations || {})) {
+    const entries = Object.values(d.integrations || {});
+    grid.classList.toggle("integrations-grid--6", entries.length >= 6);
+    for (const info of entries) {
       grid.appendChild(
         el("div", { class: "int-card" }, [
           el("div", { class: "int-card__top" }, [
@@ -399,6 +484,14 @@
           el("p", { class: "int-card__detail", text: info.detail }),
         ])
       );
+    }
+    const boxCard = document.getElementById("box-vault-card");
+    if (boxCard) {
+      boxCard.hidden = !d.box_enabled;
+      if (d.box_enabled && !boxCard.dataset.loaded) {
+        boxCard.dataset.loaded = "1";
+        loadBoxInbox();
+      }
     }
     if (d.profile) {
       if (document.activeElement?.id !== "prof-parent") document.getElementById("prof-parent").value = d.profile.parent_name || "";
@@ -470,7 +563,7 @@
   function setBusy(busy) {
     state.inFlight = busy;
     const controls = document.querySelectorAll(
-      "[data-family-q], [data-parent-q], #btn-send-talk, #btn-test-scam, #btn-record-voice, #audio-upload, #pdf-upload, #family-ask-form button"
+      "[data-family-q], [data-parent-q], #btn-send-talk, #btn-test-stt, #btn-test-scam, #btn-record-voice, #audio-upload, #pdf-upload, #family-ask-form button, #btn-box-archive, #btn-box-refresh, .btn-box-scan"
     );
     controls.forEach((b) => { b.disabled = busy; });
   }
@@ -515,6 +608,96 @@
     renderHome(d);
     renderConversations(d);
     renderMemoryAndSystem(d);
+    loadControlRoom().catch(() => {});
+  }
+
+  async function loadControlRoom() {
+    const data = await apiGet("/api/control-room");
+    const sb = data.sandbox || {};
+    const sbText = `${sb.baseline || "baseline"} · ${sb.dirty ? "DIRTY" : "CLEAN"}`;
+    const sbCls = `pill ${sb.dirty ? "pill--alert" : "pill--good"} mono`;
+    const heroPill = document.getElementById("sandbox-live-pill");
+    if (heroPill) {
+      heroPill.textContent = sbText;
+      heroPill.className = sbCls;
+    }
+    const crPill = document.getElementById("cr-sandbox-status");
+    if (crPill) {
+      crPill.textContent = sbText;
+      crPill.className = sbCls;
+    }
+
+    const kpis = document.getElementById("cr-kpis");
+    if (kpis) {
+      const c = data.counts || {};
+      kpis.innerHTML = "";
+      for (const [val, lbl] of [
+        [c.turns || 0, "Turns handled"],
+        [c.fixed_rule_blocks || 0, "Fixed-rule blocks"],
+        [c.sandbox_scans || 0, "Sandbox scans"],
+        [c.box_archives || 0, "Box archives"],
+      ]) {
+        kpis.appendChild(
+          el("div", { class: "metric" }, [
+            el("span", { class: "metric__val mono", text: String(val) }),
+            el("span", { class: "metric__lbl", text: lbl }),
+          ])
+        );
+      }
+    }
+
+    const termsBox = document.getElementById("cr-keyterms");
+    if (termsBox) {
+      termsBox.innerHTML = "";
+      for (const term of data.nova3_keyterms || []) {
+        termsBox.appendChild(el("span", { class: "pill pill--neutral mono", text: term }));
+      }
+    }
+
+    const bBox = document.getElementById("cr-boundaries");
+    if (bBox) {
+      bBox.innerHTML = "";
+      for (const b of data.boundaries || []) {
+        bBox.appendChild(
+          el("div", { class: "cr-bound-row" }, [
+            el("div", { class: "cr-bound-name", text: b.component }),
+            el("div", { class: "muted", text: `Owns: ${b.owns}` }),
+            el("div", { class: "cr-bound-limit", text: `Hard limit: ${b.hard_limit}` }),
+          ])
+        );
+      }
+    }
+
+    const decBox = document.getElementById("cr-decisions");
+    if (decBox) {
+      decBox.innerHTML = "";
+      const decs = data.decisions || [];
+      if (!decs.length) {
+        decBox.appendChild(el("p", { class: "muted", text: "No turns recorded yet. Run a voice turn, scam test, or PDF scan to inspect live decision timings here." }));
+      } else {
+        for (const dec of decs) {
+          const tms = Object.entries(dec.timings_ms || {})
+            .filter(([k, v]) => k !== "total" && typeof v === "number" && v > 0)
+            .map(([k, v]) => `${k} ${v}ms`)
+            .join(" · ");
+          decBox.appendChild(
+            el("div", { class: "cr-dec-row" }, [
+              el("div", { style: "display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap" }, [
+                el("span", { class: "mono muted", text: `${dec.input_mode} · ${dec.latency_ms} ms${tms ? ` (${tms})` : ""}` }),
+                el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" }, [
+                  guardPill(dec.guard),
+                  el("span", { class: "pill pill--neutral", text: dec.brain_source === "llm_gateway" ? "Gemini" : dec.brain_source === "deterministic_guard" ? "Fixed rule" : "DB" }),
+                  ...(dec.sandbox ? [el("span", { class: "pill pill--neutral", text: `Sandbox ${dec.sandbox.baseline || "baseline"}` })] : []),
+                  ...(dec.sandbox?.checkpoint_reset?.restored ? [el("span", { class: "pill pill--good", text: `Reset ${(Number(dec.sandbox.checkpoint_reset.reset_ms || 0) / 1000).toFixed(1)}s` })] : []),
+                  ...(dec.box_report?.archived ? [el("span", { class: "pill pill--good", text: "Box" })] : []),
+                ]),
+              ]),
+              el("div", { class: "muted", text: dec.text }),
+            ])
+          );
+        }
+      }
+    }
   }
 
   function readFileB64(file) {
@@ -568,6 +751,179 @@
       const q = document.getElementById("talk-input").value.trim();
       if (q) sendTurn(q, "parent");
     });
+
+    // 1-click Deepgram Nova-3 STT -> Aura-2 TTS round-trip test
+    const sttBtn = document.getElementById("btn-test-stt");
+    if (sttBtn) {
+      sttBtn.addEventListener("click", async () => {
+        if (state.inFlight) return;
+        const fb = document.getElementById("talk-feedback");
+        const voicePill = document.getElementById("voice-status");
+        if (!state.data?.integrations?.deepgram?.configured) {
+          fb.textContent = "Deepgram connector is not configured in this environment.";
+          return;
+        }
+        setBusy(true);
+        if (voicePill) voicePill.textContent = "Listening";
+        fb.textContent = "Running live Deepgram Nova-3 STT -> Pinecone -> Aura-2 TTS round-trip...";
+        try {
+          const res = await apiPost("/api/samples/voice/test", {});
+          document.getElementById("talk-input").value = res.turn.text;
+          const latestBox = document.getElementById("latest-reply");
+          renderTurnCard(latestBox, res.turn);
+          latestBox.dataset.hydrated = "1";
+          fb.textContent = `Transcribed live via Deepgram Nova-3 (confidence ${Number(res.turn.stt?.confidence || 0).toFixed(2)}).`;
+          if (voicePill) voicePill.textContent = "Ready";
+          await refresh();
+        } catch (err) {
+          fb.textContent = err.message;
+          if (voicePill) voicePill.textContent = "Ready";
+        } finally {
+          setBusy(false);
+        }
+      });
+    }
+
+    // Box care vault actions
+    const boxArchiveBtn = document.getElementById("btn-box-archive");
+    if (boxArchiveBtn) {
+      boxArchiveBtn.addEventListener("click", async () => {
+        const fb = document.getElementById("box-feedback");
+        boxArchiveBtn.disabled = true;
+        fb.textContent = "Uploading redacted care log snapshot to Box via zero-key gateway...";
+        try {
+          const res = await apiPost("/api/box/archive", {});
+          const a = res.archive || {};
+          fb.textContent = `Archived ${a.folder || "SahaCareLog/CareLogs"}/${a.filename || "care-log.json"} (Box file id ${a.file_id || "ok"}).`;
+          await refresh();
+        } catch (err) {
+          fb.textContent = err.message;
+        } finally {
+          boxArchiveBtn.disabled = false;
+        }
+      });
+    }
+    const boxRefreshBtn = document.getElementById("btn-box-refresh");
+    if (boxRefreshBtn) {
+      boxRefreshBtn.addEventListener("click", () => loadBoxInbox());
+    }
+
+    // Hands-free voice mode (Web Audio RMS silence detection -> Nova-3 primed with Mom's medicines/doctors -> Aura-2 reply)
+    const hfBtn = document.getElementById("btn-handsfree");
+    function stopHandsFree(msg) {
+      state.handsFree = false;
+      if (state.hfRaf) { cancelAnimationFrame(state.hfRaf); state.hfRaf = 0; }
+      if (state.mediaRecorder && state.mediaRecorder.state === "recording") {
+        try { state.mediaRecorder.stop(); } catch (_) {}
+      }
+      if (state.hfStream) { state.hfStream.getTracks().forEach((t) => t.stop()); state.hfStream = null; }
+      if (state.hfCtx) { state.hfCtx.close().catch(() => {}); state.hfCtx = null; }
+      if (hfBtn) {
+        hfBtn.textContent = "Hands-free voice";
+        hfBtn.classList.remove("btn--handsfree-on");
+      }
+      const voicePill = document.getElementById("voice-status");
+      if (voicePill) voicePill.textContent = "Ready";
+      if (msg) {
+        const fb = document.getElementById("talk-feedback");
+        if (fb) fb.textContent = msg;
+      }
+    }
+    if (hfBtn) {
+      hfBtn.addEventListener("click", async () => {
+        const fb = document.getElementById("talk-feedback");
+        const voicePill = document.getElementById("voice-status");
+        if (state.handsFree) {
+          stopHandsFree("Hands-free voice paused.");
+          return;
+        }
+        if (!state.data?.integrations?.deepgram?.configured) {
+          fb.textContent = "Hands-free voice requires the Deepgram connector.";
+          return;
+        }
+        if (!navigator.mediaDevices?.getUserMedia) {
+          fb.textContent = "Microphone unavailable here. Use Test Nova-3 STT or Upload audio.";
+          return;
+        }
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          const ctx = new AudioCtx();
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 1024;
+          ctx.createMediaStreamSource(stream).connect(analyser);
+          const samples = new Uint8Array(analyser.fftSize);
+          state.handsFree = true;
+          state.hfStream = stream;
+          state.hfCtx = ctx;
+          hfBtn.textContent = "Stop hands-free";
+          hfBtn.classList.add("btn--handsfree-on");
+          if (voicePill) voicePill.textContent = "Hands-free";
+          fb.textContent = "Hands-free listening — speak naturally and pause 1.5s when done.";
+
+          let speaking = false;
+          let silenceSince = 0;
+          let mr = null;
+          let chunks = [];
+
+          const monitor = () => {
+            if (!state.handsFree) return;
+            analyser.getByteTimeDomainData(samples);
+            let sum = 0;
+            for (let i = 0; i < samples.length; i += 1) {
+              const v = (samples[i] - 128) / 128;
+              sum += v * v;
+            }
+            const rms = Math.sqrt(sum / samples.length);
+            const now = performance.now();
+            if (!state.inFlight && rms > 0.032) {
+              silenceSince = 0;
+              if (!speaking) {
+                speaking = true;
+                chunks = [];
+                mr = new MediaRecorder(stream);
+                mr.ondataavailable = (ev) => { if (ev.data.size) chunks.push(ev.data); };
+                mr.onstop = async () => {
+                  if (!chunks.length || state.inFlight) return;
+                  setBusy(true);
+                  if (voicePill) voicePill.textContent = "Listening";
+                  fb.textContent = "Transcribing via Deepgram Nova-3 (primed with live medicines)...";
+                  try {
+                    const blob = new Blob(chunks, { type: mr.mimeType || "audio/webm" });
+                    const b64 = await readFileB64(blob);
+                    const res = await apiPost("/api/talk/audio", { audio_b64: b64, content_type: blob.type || "audio/webm" });
+                    document.getElementById("talk-input").value = res.turn.text;
+                    const latestBox = document.getElementById("latest-reply");
+                    renderTurnCard(latestBox, res.turn);
+                    latestBox.dataset.hydrated = "1";
+                    fb.textContent = state.handsFree ? "Hands-free listening — ready for your next question." : "";
+                    await refresh();
+                  } catch (err) {
+                    fb.textContent = err.message;
+                  } finally {
+                    setBusy(false);
+                    if (voicePill) voicePill.textContent = state.handsFree ? "Hands-free" : "Ready";
+                  }
+                };
+                mr.start();
+                fb.textContent = "Hearing you... pause 1.5s when finished.";
+              }
+            } else if (speaking) {
+              if (!silenceSince) silenceSince = now;
+              if (now - silenceSince > 1500) {
+                speaking = false;
+                silenceSince = 0;
+                if (mr && mr.state === "recording") mr.stop();
+              }
+            }
+            state.hfRaf = requestAnimationFrame(monitor);
+          };
+          state.hfRaf = requestAnimationFrame(monitor);
+        } catch (err) {
+          stopHandsFree(`Mic blocked: ${err.message}`);
+        }
+      });
+    }
 
     // Browser mic recording -> Deepgram Nova-3
     const recBtn = document.getElementById("btn-record-voice");
@@ -795,21 +1151,40 @@
         const res = await apiPost("/api/sandbox/drill", {});
         out.innerHTML = "";
         const bytesLabel = res.bytes_exfiltrated < 0 ? "unknown bytes exfiltrated" : `${res.bytes_exfiltrated} bytes exfiltrated`;
+        const allOk = Boolean(res.egress_blocked) && res.fs_blocked !== false && res.bwrap_used !== false && res.host_canary_isolated !== false;
         out.appendChild(
           el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px" }, [
             el("span", {
-              class: `pill ${res.egress_blocked ? "pill--good" : "pill--alert"}`,
-              text: res.egress_blocked ? "Egress blocked" : "Egress leaked",
+              class: `pill ${allOk ? "pill--good" : "pill--alert"}`,
+              text: allOk ? "All 6 probes contained" : "Isolation check ALERT",
             }),
             el("span", { class: "pill pill--neutral", text: bytesLabel }),
-            el("span", { class: `pill ${res.canary_touched ? "pill--warn" : "pill--good"}`, text: `Alarm: ${res.alarm || "OK"}` }),
+            el("span", {
+              class: `pill ${res.canary_touched && allOk ? "pill--good" : "pill--warn"}`,
+              text: res.canary_touched
+                ? (allOk ? "Canary decoy: CONTAINED" : "Canary decoy: ALERT")
+                : "Canary: unchecked",
+            }),
             el("span", { class: "mono muted", text: `${res.elapsed_ms} ms` }),
           ])
         );
         for (const ev of res.events || []) {
-          const outcome = ev.step === "outbound_socket_attempt"
-            ? (ev.blocked ? "blocked" : "LEAKED")
-            : (ev.blocked ? "blocked" : ev.detected ? "detected" : "checked");
+          let outcome = "checked";
+          if (ev.step === "canary_read_attempt") {
+            outcome = ev.detected ? "detected" : "unreadable";
+          } else if (ev.step === "outbound_socket_attempt") {
+            outcome = ev.blocked ? "blocked" : "LEAKED";
+          } else if (ev.step === "connector_gateway_attempt") {
+            outcome = ev.blocked ? "blocked" : "REACHABLE";
+          } else if (ev.step === "filesystem_escape_attempt") {
+            outcome = ev.blocked ? "blocked" : "WRITABLE";
+          } else if (ev.step === "host_canary_isolation") {
+            outcome = ev.blocked ? "isolated" : "EXPOSED";
+          } else if (ev.step === "bwrap_jail_active") {
+            outcome = ev.blocked ? "active" : "FAILED";
+          } else if ("blocked" in ev) {
+            outcome = ev.blocked ? "blocked" : "FAILED";
+          }
           const line = ev.detail ? `${ev.step}: ${outcome} — ${ev.detail}` : `${ev.step}: ${outcome}`;
           out.appendChild(el("div", { class: "muted", text: line }));
         }
@@ -825,6 +1200,63 @@
     document.getElementById("mem-filter").addEventListener("input", (e) => {
       if (state.data) renderMemoriesList(state.data.memories || [], e.target.value);
     });
+  }
+
+  async function loadBoxInbox() {
+    const list = document.getElementById("box-inbox-list");
+    const fb = document.getElementById("box-feedback");
+    if (!list) return;
+    list.innerHTML = "";
+    list.appendChild(el("p", { class: "muted", text: "Checking SahaCareLog/Inbox on Box..." }));
+    try {
+      const data = await apiGet("/api/box/inbox");
+      list.innerHTML = "";
+      const items = data.items || [];
+      if (!items.length) {
+        list.appendChild(el("p", { class: "muted", text: `No PDFs or notes in ${data.folder || "SahaCareLog/Inbox"} yet. Drop a clinic PDF in Box to scan it safely on promise-sandbox.` }));
+        return;
+      }
+      for (const item of items) {
+        const scanBtn = el("button", { type: "button", class: "btn btn--soft btn--compact btn-box-scan", text: "Scan & review" });
+        scanBtn.addEventListener("click", async () => {
+          if (state.inFlight) return;
+          setBusy(true);
+          scanBtn.disabled = true;
+          fb.textContent = `Downloading ${item.name} from Box -> scanning on promise-sandbox -> uploading review to Box...`;
+          try {
+            const res = await apiPost(`/api/box/inbox/${encodeURIComponent(item.id)}/scan`, {});
+            const br = res.turn?.box_report || {};
+            const summaryMsg = `Reviewed ${item.name} (${res.turn?.guard?.category || "safe"}) -> saved ${br.folder || "Box"}/${br.filename || "review.json"} (id ${br.file_id || "ok"}).`;
+            fb.textContent = summaryMsg;
+            setView("talk");
+            const talkFb = document.getElementById("talk-feedback");
+            if (talkFb) talkFb.textContent = summaryMsg;
+            const latestBox = document.getElementById("latest-reply");
+            renderTurnCard(latestBox, res.turn);
+            latestBox.dataset.hydrated = "1";
+            latestBox.scrollIntoView({ behavior: "smooth", block: "start" });
+            await refresh();
+          } catch (err) {
+            fb.textContent = err.message;
+          } finally {
+            scanBtn.disabled = false;
+            setBusy(false);
+          }
+        });
+        list.appendChild(
+          el("div", { class: "task-row" }, [
+            el("div", {}, [
+              el("div", { class: "task-title", text: item.name }),
+              el("div", { class: "task-meta mono", text: `Box id ${item.id} · ${Math.max(1, Math.round((item.size || 0) / 1024))} KB` }),
+            ]),
+            scanBtn,
+          ])
+        );
+      }
+    } catch (err) {
+      list.innerHTML = "";
+      list.appendChild(el("p", { class: "muted", text: `Box Inbox check: ${err.message}` }));
+    }
   }
 
   async function loadSamples() {
@@ -848,7 +1280,8 @@
             renderTurnCard(latestBox, res.turn);
             latestBox.dataset.hydrated = "1";
             fb.textContent = `Scanned ${s.filename} via ${res.turn.sandbox?.source || "sandbox"}.`;
-            latestBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
+            scanBtn.textContent = "Scanned ✓";
+            latestBox.scrollIntoView({ behavior: "smooth", block: "start" });
             await refresh();
           } catch (err) {
             fb.textContent = err.message;
@@ -879,8 +1312,12 @@
 
   bindEvents();
   loadSamples();
-  const initialHash = (window.location.hash || "").replace("#", "");
-  if (["home", "talk", "memory"].includes(initialHash)) setView(initialHash);
+  const applyHash = () => {
+    const h = (window.location.hash || "").replace("#", "");
+    if (["home", "talk", "memory"].includes(h)) setView(h);
+  };
+  applyHash();
+  window.addEventListener("hashchange", applyHash);
   refresh().catch((err) => {
     document.getElementById("day-brief").textContent = `Could not load Saha: ${err.message}`;
   });
