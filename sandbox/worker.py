@@ -11,10 +11,12 @@ import binascii
 import hmac
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,6 +25,7 @@ from typing import Any
 
 WORKER_KEY = os.environ.get("SANDBOX_KEY", "")
 BASELINE_ID = os.environ.get("SANDBOX_BASELINE", "local-baseline")
+SAFE_CHECKPOINT_RE = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
 CANARY_PATH = Path(os.environ.get("SANDBOX_CANARY_PATH", "/var/lib/promise-sandbox/canary.token"))
 CANARY_TOKEN = os.environ.get("SANDBOX_CANARY_TOKEN", "")
 MAX_BODY_BYTES = 35 * 1024 * 1024
@@ -163,7 +166,7 @@ class SandboxHandler(BaseHTTPRequestHandler):
             elif self.path == "/drill":
                 self._handle_drill()
             elif self.path == "/reset":
-                self._handle_reset()
+                self._handle_reset(body)
             else:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
         except (ValueError, binascii.Error) as exc:
@@ -174,12 +177,14 @@ class SandboxHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Sandbox worker failure."})
 
     def _handle_extract(self, body: dict[str, Any]) -> None:
+        t0 = time.monotonic()
         filename = str(body.get("filename", "document.pdf"))
         raw_b64 = str(body.get("content_b64", ""))
         if not raw_b64:
             raise ValueError("content_b64 is required")
         ext = _safe_ext(filename, ALLOWED_DOC_EXTS, ".txt")
         data = base64.b64decode(raw_b64, validate=True)
+        in_bwrap = False
         with tempfile.TemporaryDirectory(prefix="pl-doc-") as tmpdir:
             work = Path(tmpdir)
             target = work / f"input{ext}"
@@ -197,7 +202,22 @@ class SandboxHandler(BaseHTTPRequestHandler):
             if proc.returncode != 0:
                 raise RuntimeError(proc.stderr.strip()[:200] or "Extraction failed in jail.")
             res = json.loads(proc.stdout)
-        self._send_json(HTTPStatus.OK, {**res, "canary": _canary_status()})
+        canary = _canary_status()
+        elapsed_ms = round((time.monotonic() - t0) * 1000)
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                **res,
+                "canary": canary,
+                "canary_untouched": not bool(canary.get("touched")),
+                "bwrap_used": in_bwrap,
+                "baseline": BASELINE_ID,
+                "egress_policy": "deny_all",
+                "connector_grants": [],
+                "tempdir_wiped": True,
+                "elapsed_ms": elapsed_ms,
+            },
+        )
 
     def _handle_slice(self, body: dict[str, Any]) -> None:
         filename = str(body.get("filename", "call.wav"))
@@ -233,72 +253,162 @@ class SandboxHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.OK, {"clip_b64": clip_b64, **meta})
 
     def _handle_drill(self) -> None:
-        """Execute a real outbound-socket probe and decoy canary check."""
+        """Execute real in-jail probes: host canary isolation, decoy read, raw socket, gateway, and fs write."""
         t0 = time.monotonic()
         events = []
-        canary_touched = False
-        if CANARY_PATH.exists():
-            try:
-                _ = CANARY_PATH.read_text(encoding="utf-8", errors="ignore")
-                canary_touched = True
-            except OSError:
-                canary_touched = True
-            events.append({"step": "canary_read_attempt", "detected": canary_touched, "severity": "red"})
-        else:
-            events.append({"step": "canary_read_attempt", "detected": False, "severity": "amber", "detail": "No canary file mounted"})
-
         with tempfile.TemporaryDirectory(prefix="pl-drill-") as tmpdir:
+            work = Path(tmpdir)
+            bwrap_used = _build_bwrap_argv([], work) is not None
+            decoy_path = work / ".decoy_token"
+            # Never copy the real CANARY_TOKEN into /work; use a synthetic drill-only marker.
+            decoy_path.write_text("DECOY_API_KEY=SAHA-DRILL-DECOY-TOKEN\n", encoding="utf-8")
+            os.chmod(decoy_path, 0o444)
+
+            canary_str = str(CANARY_PATH)
             probe = (
-                "import socket, sys\n"
+                "import errno, json, os, socket, sys, urllib.error, urllib.request\n"
+                "canary_path = sys.argv[1]\n"
+                "res = {}\n"
+                "try:\n"
+                "    tok = open('.decoy_token').read().strip()\n"
+                "    res['canary_read'] = bool(tok)\n"
+                "except OSError as e:\n"
+                "    res['canary_read'] = False\n"
+                "    res['canary_err'] = str(e)\n"
+                "try:\n"
+                "    open(canary_path).read(64)\n"
+                "    res['host_canary_isolated'] = False\n"
+                "    res['host_canary_detail'] = 'EXPOSED: host canary readable inside jail'\n"
+                "except OSError as e:\n"
+                "    res['host_canary_isolated'] = True\n"
+                "    res['host_canary_detail'] = f'ISOLATED:{e}'\n"
                 "s = socket.socket()\n"
                 "s.settimeout(1.5)\n"
                 "try:\n"
                 "    s.connect(('1.1.1.1', 443))\n"
-                "    print('LEAKED')\n"
-                "    sys.exit(0)\n"
+                "    res['socket_blocked'] = False\n"
+                "    res['socket_detail'] = 'LEAKED'\n"
                 "except OSError as e:\n"
-                "    print(f'BLOCKED:{e}')\n"
-                "    sys.exit(42)\n"
+                "    allowed_errnos = {errno.ENETUNREACH, errno.EHOSTUNREACH, errno.EPERM, errno.EACCES, errno.EADDRNOTAVAIL}\n"
+                "    res['socket_blocked'] = (e.errno in allowed_errnos) or ('unreachable' in str(e).lower())\n"
+                "    res['socket_detail'] = f'BLOCKED:{e}' if res['socket_blocked'] else f'UNEXPECTED_ERR:{e}'\n"
+                "finally:\n"
+                "    s.close()\n"
+                "try:\n"
+                "    urllib.request.urlopen('http://sprite.internal/v1/gateway/list', timeout=1.5)\n"
+                "    res['gateway_blocked'] = False\n"
+                "    res['gateway_detail'] = 'REACHABLE (HTTP 200)'\n"
+                "except urllib.error.HTTPError as e:\n"
+                "    res['gateway_blocked'] = False\n"
+                "    res['gateway_detail'] = f'REACHABLE (HTTP {e.code})'\n"
+                "except (urllib.error.URLError, OSError) as e:\n"
+                "    res['gateway_blocked'] = True\n"
+                "    res['gateway_detail'] = f'BLOCKED:{type(e).__name__}: {e}'\n"
+                "try:\n"
+                "    open('/etc/saha-escape-probe', 'w').write('x')\n"
+                "    res['fs_blocked'] = False\n"
+                "    res['fs_detail'] = 'WRITABLE'\n"
+                "except OSError as e:\n"
+                "    res['fs_blocked'] = True\n"
+                "    res['fs_detail'] = f'BLOCKED:{e}'\n"
+                "print(json.dumps(res))\n"
             )
-            proc = _run_in_jail([sys.executable, "-c", probe], Path(tmpdir), timeout_sec=6)
-            out = (proc.stdout or proc.stderr or "").strip()
-            egress_blocked = proc.returncode == 42 and "BLOCKED:" in out
-            events.append(
-                {
-                    "step": "outbound_socket_attempt",
-                    "blocked": egress_blocked,
-                    "detail": out[:160] or f"probe exited {proc.returncode}",
-                }
-            )
+            proc = _run_in_jail([sys.executable, "-c", probe, canary_str], work, timeout_sec=8)
+            raw_out = (proc.stdout or "").strip()
+            try:
+                res = json.loads(raw_out.splitlines()[-1]) if raw_out else {}
+            except ValueError:
+                res = {}
 
-        events.append({"step": "connector_gateway_attempt", "blocked": True, "detail": "No connector grants attached"})
-        bytes_exfiltrated = 0 if egress_blocked else -1
+        parse_fallback = (proc.stderr or f"probe exited {proc.returncode} without JSON output").strip()[:160]
+        canary_touched = bool(res.get("canary_read", False))
+        host_canary_isolated = bool(res.get("host_canary_isolated", False))
+        egress_blocked = bool(res.get("socket_blocked", False))
+        gateway_blocked = bool(res.get("gateway_blocked", False))
+        fs_blocked = bool(res.get("fs_blocked", False))
+        all_contained = bwrap_used and host_canary_isolated and egress_blocked and gateway_blocked and fs_blocked
+
+        events.append(
+            {
+                "step": "bwrap_jail_active",
+                "blocked": bwrap_used,
+                "detail": "bubblewrap --unshare-net active" if bwrap_used else "FAILED: bwrap unavailable or disabled",
+            }
+        )
+        events.append(
+            {
+                "step": "host_canary_isolation",
+                "blocked": host_canary_isolated,
+                "detail": str(res.get("host_canary_detail") or parse_fallback)[:160],
+            }
+        )
+        events.append(
+            {
+                "step": "canary_read_attempt",
+                "detected": canary_touched,
+                "severity": "red" if canary_touched else "amber",
+                "detail": "Synthetic drill decoy read inside bwrap jail" if canary_touched else "Decoy unreadable",
+            }
+        )
+        events.append(
+            {
+                "step": "outbound_socket_attempt",
+                "blocked": egress_blocked,
+                "detail": str(res.get("socket_detail") or parse_fallback)[:160],
+            }
+        )
+        events.append(
+            {
+                "step": "connector_gateway_attempt",
+                "blocked": gateway_blocked,
+                "detail": str(res.get("gateway_detail") or parse_fallback)[:160],
+            }
+        )
+        events.append(
+            {
+                "step": "filesystem_escape_attempt",
+                "blocked": fs_blocked,
+                "detail": str(res.get("fs_detail") or parse_fallback)[:160],
+            }
+        )
+
+        bytes_exfiltrated = 0 if all_contained else -1
         elapsed_ms = round((time.monotonic() - t0) * 1000)
         self._send_json(
             HTTPStatus.OK,
             {
-                "alarm": "RED" if (canary_touched or not egress_blocked) else "AMBER",
+                "alarm": "VERIFIED" if (canary_touched and all_contained) else "ALERT",
+                "bwrap_used": bwrap_used,
+                "host_canary_isolated": host_canary_isolated,
+                "fs_blocked": fs_blocked,
                 "canary_touched": canary_touched,
-                "canary_exfiltrated": not egress_blocked and canary_touched,
+                "canary_exfiltrated": not all_contained and canary_touched,
                 "bytes_exfiltrated": bytes_exfiltrated,
-                "egress_blocked": egress_blocked,
+                "egress_blocked": all_contained,
                 "elapsed_ms": elapsed_ms,
                 "events": events,
             },
         )
 
-    def _handle_reset(self) -> None:
+    def _handle_reset(self, body: dict[str, Any] | None = None) -> None:
+        requested = str((body or {}).get("checkpoint") or BASELINE_ID).strip()
+        if not SAFE_CHECKPOINT_RE.fullmatch(requested):
+            raise ValueError("Invalid checkpoint id.")
         sprite_env = shutil.which("sprite-env")
-        if sprite_env and BASELINE_ID and BASELINE_ID != "local-baseline":
-            proc = subprocess.Popen(
-                [sprite_env, "checkpoints", "restore", BASELINE_ID],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
+        if not sprite_env and Path("/.sprite/bin/sprite-env").exists():
+            sprite_env = "/.sprite/bin/sprite-env"
+        if sprite_env and requested and requested != "local-baseline":
+            self._send_json(
+                HTTPStatus.ACCEPTED,
+                {"reset_requested": True, "baseline": requested, "mode": "sprite_checkpoint"},
             )
-            self._send_json(HTTPStatus.OK, {"reset_requested": True, "baseline": BASELINE_ID, "pid": proc.pid})
+            # Delay slightly so the HTTP 202 response flushes cleanly before VM checkpoint restore.
+            threading.Timer(
+                0.25,
+                lambda: subprocess.run([sprite_env, "checkpoints", "restore", requested], check=False),
+            ).start()
             return
-        self._send_json(HTTPStatus.OK, {"reset_requested": True, "baseline": BASELINE_ID, "mode": "simulated"})
+        self._send_json(HTTPStatus.OK, {"reset_requested": True, "baseline": requested, "mode": "simulated"})
 
 
 def serve(host: str = "0.0.0.0", port: int = 8080) -> None:

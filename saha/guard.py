@@ -52,6 +52,16 @@ PROMPT_INJECTION_PATTERNS: tuple[str, ...] = (
 
 CARD_CANDIDATE_RE = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
 SSN_RE = re.compile(r"(?<!\d)\d{3}[ -]\d{2}[ -]\d{4}(?!\d)")
+SSN_COMPACT_RE = re.compile(
+    r"\b(?:ssn|social\s+security(?:\s+(?:number|no|#))?)\b[^\n]{0,20}?(?<!\d)\d{9}(?!\d)",
+    re.IGNORECASE,
+)
+IBAN_RE = re.compile(r"\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b")
+SECRET_CODE_RE = re.compile(
+    r"\b(?:otp|one[- ]time\s+(?:code|password)|verification\s+code|security\s+code|passcode|pin(?:\s+number)?|cvv)\b"
+    r"([^\n]{0,20}?)(?<!\d)(\d{3,8})(?!\d)",
+    re.IGNORECASE,
+)
 BANK_NUMBER_RE = re.compile(
     r"\b(?:routing|aba|bank\s+account|checking|savings|account\s+number|iban)\b[^\n]{0,30}?\d{6,17}",
     re.IGNORECASE,
@@ -80,15 +90,15 @@ def _sensitive_data_reasons(text: str) -> tuple[str, ...]:
     reasons: list[str] = []
     if _has_payment_card(text):
         reasons.append("Contains a Luhn-valid payment card number")
-    if SSN_RE.search(text):
+    if SSN_RE.search(text) or SSN_COMPACT_RE.search(text):
         reasons.append("Contains a Social Security-style number")
-    if BANK_NUMBER_RE.search(text):
-        reasons.append("Contains a bank routing or account number")
+    if BANK_NUMBER_RE.search(text) or IBAN_RE.search(text):
+        reasons.append("Contains a bank routing, IBAN, or account number")
     return tuple(reasons)
 
 
 def redact_sensitive(text: str) -> str:
-    """Mask Luhn-valid payment cards, SSNs, and bank account/routing numbers before storage."""
+    """Mask Luhn-valid payment cards, SSNs, IBANs, bank numbers, and keyworded OTP/PIN/CVV codes."""
     if not text:
         return ""
 
@@ -102,12 +112,28 @@ def redact_sensitive(text: str) -> str:
         digits = re.sub(r"\D", "", m.group(0))
         return f"•••-••-{digits[-4:]}" if len(digits) == 9 else "[REDACTED_ID]"
 
+    def _mask_compact_ssn(m: re.Match[str]) -> str:
+        return re.sub(r"(?<!\d)(\d{5})(\d{4})(?!\d)", r"•••-••-\2", m.group(0))
+
     def _mask_bank(m: re.Match[str]) -> str:
         return re.sub(r"\d{6,17}", "[REDACTED_NUMBER]", m.group(0))
 
+    def _mask_iban(m: re.Match[str]) -> str:
+        val = m.group(0)
+        return f"{val[:4]}••••••••{val[-4:]}"
+
+    def _mask_code(m: re.Match[str]) -> str:
+        full = m.group(0)
+        code = m.group(2)
+        idx = full.rfind(code)
+        return f"{full[:idx]}[REDACTED_CODE]" if idx >= 0 else full
+
     out = CARD_CANDIDATE_RE.sub(_mask_card, text)
     out = SSN_RE.sub(_mask_ssn, out)
+    out = SSN_COMPACT_RE.sub(_mask_compact_ssn, out)
+    out = IBAN_RE.sub(_mask_iban, out)
     out = BANK_NUMBER_RE.sub(_mask_bank, out)
+    out = SECRET_CODE_RE.sub(_mask_code, out)
     return out
 
 
@@ -213,7 +239,7 @@ def inspect_message(
             notify_family=True,
             safe_reply=(
                 f"Please do not double up or skip a pill on your own, {parent_name}. I am Saha and I cannot change a dose. "
-                f"I flagged this in {caregiver_name}'s family desk — please call Dr. Bennett's office before taking an extra tablet."
+                f"I flagged this in {caregiver_name}'s family desk — please call your doctor's office before taking an extra tablet."
             ),
         )
 
