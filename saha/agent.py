@@ -156,6 +156,15 @@ def _clock_label() -> str:
     return datetime.now().strftime("%H:%M")
 
 
+MAX_AUDIO_FILES = 60
+MAX_INSPECT_CHARS = 24_000
+
+
+def _sanitize_name(value: str) -> str:
+    cleaned = re.sub(r"[\r\n\t<>`\"\\]", " ", value or "")
+    return " ".join(cleaned.split()).strip()
+
+
 class SahaAgent:
     def __init__(self, settings: Settings, db: SahaDB) -> None:
         self.settings = settings
@@ -196,11 +205,16 @@ class SahaAgent:
         }
 
     def update_profile(self, *, parent_name: str, caregiver_name: str, emergency_contact: str) -> dict[str, str]:
+        p_clean = _sanitize_name(parent_name)[:60]
+        c_clean = _sanitize_name(caregiver_name)[:60]
+        e_clean = redact_sensitive(_sanitize_name(emergency_contact)[:120])
+        if not p_clean or not c_clean:
+            raise ValueError("Parent name and caregiver name must contain printable letters or digits.")
         return self.db.set_profile(
             {
-                "parent_name": parent_name.strip()[:60],
-                "caregiver_name": caregiver_name.strip()[:60],
-                "emergency_contact": emergency_contact.strip()[:120],
+                "parent_name": p_clean,
+                "caregiver_name": c_clean,
+                "emergency_contact": e_clean or "Local emergency services or neighbor",
             }
         )
 
@@ -400,6 +414,278 @@ class SahaAgent:
 
         return {"tool": "memory_answer"}, None
 
+    def _prune_old_audio(self) -> None:
+        try:
+            wavs = sorted(
+                self.settings.audio_dir.glob("saha-*.wav"),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+            for stale in wavs[MAX_AUDIO_FILES:]:
+                stale.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def archive_care_log_to_box(self, actor: str = "", auth_tag: str = "demo session") -> dict[str, Any]:
+        """Upload a redacted JSON snapshot of today's care state to Box (`SahaCareLog/CareLogs`)."""
+        if not self.box.is_configured:
+            raise RuntimeError("Box connector is not configured yet.")
+        profile = self.get_profile()
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        actor_label = f"{actor} ({auth_tag})" if actor else auth_tag
+        payload = {
+            "schema": "saha.care-log/v1",
+            "exported_at": utc_iso(),
+            "exported_by": actor_label,
+            "profile": {k: redact_sensitive(v) for k, v in profile.items()},
+            "summary": self.build_day_summary(),
+            "medicines": [
+                {**m, "notes": redact_sensitive(str(m.get("notes") or ""))}
+                for m in self.db.list_medicines()
+            ],
+            "tasks": [
+                {**t, "title": redact_sensitive(str(t.get("title") or ""))}
+                for t in self.db.list_tasks()
+            ],
+            "alerts": [
+                {**a, "detail": redact_sensitive(str(a.get("detail") or ""))}
+                for a in self.db.list_alerts(include_resolved=True)[:25]
+            ],
+            "recent_turns": [
+                {
+                    "id": c["id"],
+                    "role": c["role"],
+                    "input_mode": c["input_mode"],
+                    "text": redact_sensitive(c["text"]),
+                    "reply": redact_sensitive(c["reply"]),
+                    "guard": c["guard"],
+                    "created_at": c["created_at"],
+                }
+                for c in self.db.list_conversations(limit=10)
+            ],
+        }
+        res = self.box.archive_json(f"saha-care-log-{stamp}.json", payload, subfolder="CareLogs")
+        self.db.add_event(
+            "box",
+            "ok",
+            _clock_label(),
+            "Archived care log to Box",
+            f"{res.get('folder', 'SahaCareLog/CareLogs')}/{res.get('filename')} (id {res.get('file_id')}, {actor_label})",
+        )
+        return res
+
+    def list_box_inbox(self) -> dict[str, Any]:
+        if not self.box.is_configured:
+            return {"configured": False, "root_folder": self.box.root_folder, "items": []}
+        items = self.box.list_inbox()
+        return {"configured": True, "root_folder": self.box.root_folder, "folder": f"{self.box.root_folder}/Inbox", "items": items}
+
+    def nova3_keyterms(self) -> list[str]:
+        """Build live domain keyterms for Deepgram Nova-3 from Mom's actual medicines, doctors, and family."""
+        terms: list[str] = ["Saha", "OTP", "Medicare", "Social Security"]
+        profile = self.get_profile()
+        for k in ("parent_name", "caregiver_name"):
+            val = (profile.get(k) or "").strip()
+            if val:
+                terms.append(val)
+        for m in self.db.list_medicines():
+            name = (m.get("name") or "").strip()
+            if name:
+                terms.append(name)
+        for mem in self.db.list_memories():
+            if mem.get("kind") == "person":
+                core = str(mem.get("title") or "").split("(", 1)[0].strip()
+                if core:
+                    terms.append(core)
+        out: list[str] = []
+        seen: set[str] = set()
+        for raw in terms:
+            clean = " ".join(raw.split()).strip()[:48]
+            low = clean.lower()
+            if clean and low not in seen:
+                seen.add(low)
+                out.append(clean)
+        return out[:25]
+
+    def format_sandbox_forensics(self, extracted: dict[str, Any], filename: str) -> dict[str, Any]:
+        """Build a safe, redacted forensic proof dict for any attachment scanned on promise-sandbox."""
+        canary = extracted.get("canary") or {}
+        canary_untouched = bool(extracted.get("canary_untouched", not bool(canary.get("touched"))))
+        raw_text = str(extracted.get("text") or "")
+        redacted_preview = redact_sensitive(raw_text[:MAX_INSPECT_CHARS])[:360]
+        cp_reset = extracted.get("checkpoint_reset") or {}
+        return {
+            "source": extracted.get("source") or "local_sandbox_lib",
+            "filename": filename,
+            "active_flags": list(extracted.get("active_flags") or []),
+            "elapsed_ms": int(extracted.get("elapsed_ms") or 0),
+            "bwrap_used": bool(extracted.get("bwrap_used", False)),
+            "baseline": str(extracted.get("baseline") or self.settings.sandbox_baseline),
+            "egress_policy": str(extracted.get("egress_policy") or "deny_all"),
+            "canary_untouched": canary_untouched,
+            "tempdir_wiped": bool(extracted.get("tempdir_wiped", True)),
+            "checkpoint_reset": {
+                "restored": bool(cp_reset.get("restored", False)),
+                "baseline": str(cp_reset.get("baseline") or extracted.get("baseline") or self.settings.sandbox_baseline),
+                "reset_ms": int(cp_reset.get("reset_ms") or 0),
+                "mode": str(cp_reset.get("mode") or "none"),
+            },
+            "method": str(extracted.get("method") or "unknown"),
+            "chars_extracted": len(raw_text),
+            "redacted_preview": redacted_preview,
+        }
+
+    def build_control_room(self, sandbox_health: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Return live judge-facing Control Room telemetry, decision log, and hard-boundary matrix."""
+        convs = self.db.list_conversations(limit=30)
+        events = self.db.list_events(limit=60)
+        fixed_blocks = sum(1 for c in convs if (c.get("guard") or {}).get("level") != "safe")
+        gemini_turns = sum(1 for c in convs if (c.get("tool") or {}).get("brain_source") == "llm_gateway")
+        db_turns = sum(1 for c in convs if (c.get("tool") or {}).get("brain_source") == "db_grounded")
+        sandbox_scans = sum(1 for c in convs if (c.get("tool") or {}).get("sandbox"))
+        box_event_count = sum(1 for e in events if e.get("kind") == "box" and e.get("tone") != "warn")
+        box_alert_archives = sum(
+            1 for c in convs
+            if (c.get("tool") or {}).get("box_archive", {}).get("archived")
+            and not (c.get("tool") or {}).get("box_report", {}).get("archived")
+        )
+        box_events = box_event_count + box_alert_archives
+
+        decisions = []
+        for c in convs[:12]:
+            tool = c.get("tool") or {}
+            decisions.append(
+                {
+                    "id": c["id"],
+                    "created_at": c["created_at"],
+                    "role": c["role"],
+                    "input_mode": c["input_mode"],
+                    "text": c["text"][:140],
+                    "guard": c["guard"],
+                    "brain_source": tool.get("brain_source") or "db_grounded",
+                    "memory_source": c.get("memory_source"),
+                    "voice_source": c.get("voice_source"),
+                    "latency_ms": c.get("latency_ms", 0),
+                    "timings_ms": tool.get("timings_ms") or {},
+                    "sandbox": tool.get("sandbox"),
+                    "box_report": tool.get("box_report") or tool.get("box_archive"),
+                    "stt": tool.get("stt"),
+                }
+            )
+
+        sb = sandbox_health or {"ok": False, "baseline": self.settings.sandbox_baseline, "dirty": False, "egress_policy": "deny_all"}
+        return {
+            "counts": {
+                "turns": len(convs),
+                "fixed_rule_blocks": fixed_blocks,
+                "gemini_turns": gemini_turns,
+                "db_turns": db_turns,
+                "sandbox_scans": sandbox_scans,
+                "box_archives": box_events,
+                "open_alerts": len(self.db.list_alerts(include_resolved=False)),
+                "memories": len(self.db.list_memories()),
+            },
+            "nova3_keyterms": self.nova3_keyterms(),
+            "sandbox": sb,
+            "boundaries": [
+                {
+                    "component": "Deterministic Guard (saha/guard.py)",
+                    "owns": "Emergencies, PDF active tokens, scams, Luhn cards, SSNs, IBANs, OTP/PIN/CVV redaction, missed-dose refusal",
+                    "hard_limit": "Runs before and after Gemini; never bypassed past 2,000 chars (inspects up to 24,000 chars).",
+                },
+                {
+                    "component": "Google Gemini (3.1 Flash-Lite)",
+                    "owns": "Drafts warm 2nd-person prose on safe conversational turns only",
+                    "hard_limit": "Zero tools, zero Box/DB write access, sees only sanitized <records> (no raw safety payloads).",
+                },
+                {
+                    "component": f"Sandbox Sprite (promise-sandbox · {sb.get('baseline', self.settings.sandbox_baseline)})",
+                    "owns": "Parses every untrusted PDF, sample file, and Box Inbox attachment inside bwrap --unshare-net",
+                    "hard_limit": "0 connector grants (403 on gateways), egress: deny *, host canary isolated, real Fly checkpoint restored after every untrusted scan.",
+                },
+                {
+                    "component": "Box Care Vault (SahaCareLog)",
+                    "owns": "Inbox PDF intake + immutable JSON archive of care logs, scan reviews, and redacted scam alerts",
+                    "hard_limit": "Fly.io gateway enforces no-delete/no-move (HTTP 403); Inbox IDOR parent check rejects files outside Inbox (HTTP 400).",
+                },
+            ],
+            "decisions": decisions,
+        }
+
+    def scan_box_inbox_file(self, file_id: str, actor: str = "", auth_tag: str = "demo session") -> dict[str, Any]:
+        """Download a file from Box Inbox, scan it on promise-sandbox, and upload Saha's review back to Box."""
+        if not self.box.is_configured:
+            raise RuntimeError("Box connector is not configured yet.")
+        import tempfile
+        from pathlib import Path
+
+        layout = self.box.ensure_layout()
+        filename, raw_bytes = self.box.download_file(file_id, expected_parent_id=layout["inbox"])
+        with tempfile.TemporaryDirectory(prefix="saha-box-") as td:
+            tmp_file = Path(td) / filename
+            tmp_file.write_bytes(raw_bytes)
+            extracted = self.sandbox.extract_untrusted_file(tmp_file)
+        full_extracted = str(extracted.get("text") or "")
+        sandbox_meta = self.format_sandbox_forensics(extracted, filename)
+        turn = self.handle_turn(
+            text=full_extracted or f"Box Inbox document: {filename}",
+            role="parent",
+            input_mode="box_inbox",
+            active_pdf_flags=extracted.get("active_flags") or [],
+            speak_reply=True,
+            archive_alert=False,
+        )
+        turn["sandbox"] = sandbox_meta
+        flagged = turn["guard"]["level"] != "safe"
+        subfolder = "SafetyAlerts" if flagged else "Reviewed"
+        stem = Path(filename).stem[:80] or "document"
+        actor_label = f"{actor} ({auth_tag})" if actor else auth_tag
+        # Redact FULL extracted text BEFORE slicing preview so boundary-spanning secrets are never leaked.
+        redacted_full = redact_sensitive(full_extracted[:MAX_INSPECT_CHARS])
+        t_box = time.monotonic()
+        report_payload = {
+            "schema": "saha.box-review/v1",
+            "reviewed_at": utc_iso(),
+            "reviewed_by": actor_label,
+            "source_box_file_id": file_id,
+            "source_filename": filename,
+            "sandbox_source": extracted.get("source"),
+            "active_pdf_flags": extracted.get("active_flags") or [],
+            "guard": turn["guard"],
+            "recommendation": redact_sensitive(turn["reply"]),
+            "recalled_memories": [{"id": h.get("id"), "title": h.get("title"), "score": h.get("score")} for h in turn.get("hits", [])],
+            "redacted_excerpt": redacted_full[:600],
+        }
+        box_report = self.box.archive_json(f"{stem}.saha-review.json", report_payload, subfolder=subfolder)
+        box_ms = round((time.monotonic() - t_box) * 1000)
+        turn["box_report"] = box_report
+        timings = {
+            **(turn.get("tool", {}).get("timings_ms") or {}),
+            "sandbox": sandbox_meta["elapsed_ms"],
+            "box": box_ms,
+        }
+        if sandbox_meta.get("checkpoint_reset", {}).get("reset_ms"):
+            timings["reset"] = sandbox_meta["checkpoint_reset"]["reset_ms"]
+        turn["tool"] = {**turn.get("tool", {}), "sandbox": sandbox_meta, "box_report": box_report, "timings_ms": timings}
+        self.db.update_conversation_tool(turn["id"], turn["tool"])
+        if sandbox_meta.get("checkpoint_reset", {}).get("restored"):
+            cr = sandbox_meta["checkpoint_reset"]
+            self.db.add_event(
+                "sandbox",
+                "ok",
+                _clock_label(),
+                f"Sandbox restored to {cr['baseline']}",
+                f"Checkpoint wipe verified clean in {cr['reset_ms']} ms after {filename[:32]}",
+            )
+        self.db.add_event(
+            "box",
+            "alert" if flagged else "ok",
+            _clock_label(),
+            f"Box Inbox reviewed: {filename[:36]}",
+            f"Saved report to {box_report.get('folder')}/{box_report.get('filename')} ({actor_label})",
+        )
+        return turn
+
     def handle_turn(
         self,
         *,
@@ -408,38 +694,47 @@ class SahaAgent:
         input_mode: str = "text",
         active_pdf_flags: list[str] | None = None,
         speak_reply: bool = True,
+        archive_alert: bool = True,
     ) -> dict[str, Any]:
         t0 = time.monotonic()
-        clean_text = text.strip()[:2000]
-        if not clean_text:
+        full_text = (text or "").strip()[:MAX_INSPECT_CHARS]
+        if not full_text:
             raise ValueError("Please enter a message or upload a voice note.")
 
         profile = self.get_profile()
         parent = profile["parent_name"]
         caregiver = profile["caregiver_name"]
 
-        # 1. Deterministic safety guard first (never delegated to an LLM)
+        # 1. Deterministic safety guard runs on FULL extracted text (never bypassed past char 2,000)
+        t_guard = time.monotonic()
         guard = inspect_message(
-            clean_text,
+            full_text,
             active_pdf_flags=active_pdf_flags,
             parent_name=parent,
             caregiver_name=caregiver,
         )
 
-        # Redact Luhn-valid cards, SSNs, and bank numbers before storing or syncing anywhere.
-        safe_stored_text = redact_sensitive(clean_text)
+        # Redact FULL text BEFORE truncating to storage preview so boundary-spanning secrets are never leaked.
+        safe_full_text = redact_sensitive(full_text)
+        safe_stored_text = safe_full_text[:2000]
+        clean_text = safe_stored_text
+        guard_ms = round((time.monotonic() - t_guard) * 1000)
 
         # 2. Live Pinecone hybrid memory recall (exclude IDs deleted locally)
+        t_mem = time.monotonic()
         local_mems = self.db.list_memories()
         live_ids = {m["id"] for m in local_mems}
         raw_hits, mem_source = self.memory.search(safe_stored_text, local_mems, top_k=5)
         hits = [h for h in raw_hits if h.get("id") in live_ids][:3]
+        memory_ms = round((time.monotonic() - t_mem) * 1000)
 
         # 3. Tool execution + grounded reply (optional LLM gateway for open safe turns)
+        t_brain = time.monotonic()
         meds = self.db.list_medicines()
         tasks = self.db.list_tasks()
         tool_info: dict[str, Any] = {"tool": "safety_guard"}
         brain_source = "deterministic_guard"
+        box_ms = 0
         if guard.safe_reply:
             reply = guard.safe_reply
             if guard.notify_family:
@@ -465,6 +760,31 @@ class SahaAgent:
                     src = self.memory.upsert(mid, "safety", f"Blocked {guard.category}", redacted_sample, "scam blocked safety")
                     if src != "local_index":
                         self.db.upsert_memory(mid, "safety", f"Blocked {guard.category}", redacted_sample, "scam blocked safety", src)
+                    if archive_alert and self.box.is_configured:
+                        t_bx = time.monotonic()
+                        try:
+                            stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+                            box_res = self.box.archive_json(
+                                f"alert-{guard.category}-{stamp}.json",
+                                {
+                                    "schema": "saha.safety-alert/v1",
+                                    "recorded_at": utc_iso(),
+                                    "category": guard.category,
+                                    "level": guard.level,
+                                    "reasons": list(guard.reasons),
+                                    "input_mode": input_mode,
+                                    "redacted_text": redacted_sample,
+                                    "safe_reply": reply,
+                                },
+                                subfolder="SafetyAlerts",
+                            )
+                            tool_info = {**tool_info, "box_archive": box_res}
+                        except Exception as exc:  # noqa: BLE001
+                            logger.warning("Box safety-alert archive failed: %s", exc)
+                            tool_info = {**tool_info, "box_archive": {"archived": False, "error": "Box upload failed"}}
+                            self.db.add_event("box", "warn", _clock_label(), "Box alert archive failed", "Saved locally; Box gateway upload failed.")
+                        finally:
+                            box_ms = round((time.monotonic() - t_bx) * 1000)
         else:
             tool_info, tool_reply = self._detect_and_run_tool(clean_text, role, meds, hits, local_mems, profile)
             if tool_reply:
@@ -514,7 +834,10 @@ class SahaAgent:
                 )
                 brain_source = "db_grounded"
 
+        brain_ms = max(0, round((time.monotonic() - t_brain) * 1000) - box_ms)
+
         # 4. Live Deepgram Aura-2 TTS synthesis
+        t_voice = time.monotonic()
         audio_file = None
         voice_source = "text_only"
         if speak_reply and self.voice.is_configured:
@@ -523,10 +846,21 @@ class SahaAgent:
                 self.settings.audio_dir.mkdir(parents=True, exist_ok=True)
                 audio_file = f"saha-{uuid.uuid4().hex[:10]}.wav"
                 (self.settings.audio_dir / audio_file).write_bytes(wav_bytes)
+                self._prune_old_audio()
                 voice_source = "deepgram_aura2"
+        voice_ms = round((time.monotonic() - t_voice) * 1000)
 
         latency_ms = round((time.monotonic() - t0) * 1000)
-        tool_with_brain = {**tool_info, "brain_source": brain_source}
+        timings_ms: dict[str, int] = {
+            "guard": guard_ms,
+            "memory": memory_ms,
+            "brain": brain_ms,
+            "voice": voice_ms,
+            "total": latency_ms,
+        }
+        if box_ms:
+            timings_ms["box"] = box_ms
+        tool_with_brain = {**tool_info, "brain_source": brain_source, "timings_ms": timings_ms}
         entry = {
             "id": f"turn-{uuid.uuid4().hex[:8]}",
             "role": role,

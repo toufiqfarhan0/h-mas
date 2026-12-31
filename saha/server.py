@@ -8,6 +8,7 @@ import http.cookies
 import json
 import logging
 import mimetypes
+import os
 import re
 import secrets
 import shutil
@@ -23,6 +24,7 @@ from urllib.parse import parse_qs, urlparse
 
 from .agent import SahaAgent
 from .db import SahaDB
+from .guard import redact_sensitive
 from .settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -47,6 +49,9 @@ SESSION_COOKIE = "saha_session"
 OAUTH_STATE_TTL = 600
 MAX_OAUTH_STATES = 256
 DRILL_COOLDOWN_SEC = 3.0
+BOX_COOLDOWN_SEC = 2.0
+VOICE_TEST_COOLDOWN_SEC = 2.0
+HEALTH_CACHE_TTL_SEC = 15.0
 SCHEDULE_TIME_RE = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
 SAMPLES_DIR = (Path(__file__).resolve().parent.parent / "samples" / "saha").resolve()
 SAMPLE_CATALOG: tuple[dict[str, str], ...] = (
@@ -139,8 +144,33 @@ def _clock_now() -> str:
 def make_handler(settings: Settings, db: SahaDB, agent: SahaAgent):
     oauth_states: dict[str, float] = {}
     oauth_lock = threading.Lock()
-    drill_lock = threading.Lock()
-    last_drill_ts = {"at": 0.0}
+    rate_lock = threading.Lock()
+    last_ts = {"drill": 0.0, "box_archive": 0.0, "box_scan": 0.0, "voice_test": 0.0}
+    sample_wav_lock = threading.Lock()
+    health_lock = threading.Lock()
+    health_cache: dict[str, Any] = {"at": 0.0, "pinecone": None, "box": None, "sandbox": None, "sandbox_at": 0.0}
+
+    def _cached_sandbox_health() -> dict[str, Any]:
+        now = time.monotonic()
+        with health_lock:
+            if health_cache["sandbox"] is not None and now - health_cache["sandbox_at"] < HEALTH_CACHE_TTL_SEC:
+                return health_cache["sandbox"]
+        try:
+            sb = agent.sandbox.health()
+        except RuntimeError as exc:
+            sb = {"ok": False, "error": str(exc), "baseline": settings.sandbox_baseline, "dirty": False}
+        with health_lock:
+            health_cache["sandbox"] = sb
+            health_cache["sandbox_at"] = time.monotonic()
+        return sb
+
+    def _cooldown_ok(bucket: str, min_interval: float) -> bool:
+        now = time.monotonic()
+        with rate_lock:
+            if now - last_ts[bucket] < min_interval:
+                return False
+            last_ts[bucket] = now
+            return True
 
     def _prune_states(now: float) -> None:
         expired = [k for k, exp in oauth_states.items() if exp < now]
@@ -281,7 +311,7 @@ def make_handler(settings: Settings, db: SahaDB, agent: SahaAgent):
                 self._sec_headers()
                 self.end_headers()
                 return
-            if parsed.path in ("/", "/index.html", "/pitch", "/pitch.html") or parsed.path in ("/api/health", "/api/samples"):
+            if parsed.path in ("/", "/index.html", "/pitch", "/pitch.html", "/about", "/about.html") or parsed.path in ("/api/health", "/api/samples", "/api/control-room"):
                 self.send_response(HTTPStatus.OK)
                 self._sec_headers()
                 self.end_headers()
@@ -313,22 +343,55 @@ def make_handler(settings: Settings, db: SahaDB, agent: SahaAgent):
                 return
 
             if path == "/api/health":
+                now = time.monotonic()
+                with health_lock:
+                    if now - health_cache["at"] >= HEALTH_CACHE_TTL_SEC or health_cache["pinecone"] is None:
+                        health_cache["pinecone"] = (
+                            agent.memory.ping() if agent.memory.is_configured else {"ok": False, "source": "local_index"}
+                        )
+                        health_cache["box"] = (
+                            agent.box.ping() if agent.box.is_configured else {"ok": False, "source": "unconfigured"}
+                        )
+                        health_cache["at"] = now
+                    pc_health = health_cache["pinecone"]
+                    box_health = health_cache["box"]
                 self._send_json(
                     HTTPStatus.OK,
                     {
                         "ok": True,
                         "app": "Saha",
                         "integrations": settings.integration_status(),
-                        "pinecone": agent.memory.ping() if agent.memory.is_configured else {"ok": False, "source": "local_index"},
+                        "pinecone": pc_health,
+                        "box": box_health,
                     },
                 )
                 return
 
             if path == "/api/sandbox/health":
                 try:
-                    self._send_json(HTTPStatus.OK, agent.sandbox.health())
+                    sb = agent.sandbox.health()
+                    with health_lock:
+                        health_cache["sandbox"] = sb
+                        health_cache["sandbox_at"] = time.monotonic()
+                    self._send_json(HTTPStatus.OK, sb)
                 except RuntimeError as exc:
                     self._send_json(HTTPStatus.BAD_GATEWAY, {"ok": False, "error": str(exc)})
+                return
+
+            if path == "/api/control-room":
+                sb = _cached_sandbox_health()
+                self._send_json(HTTPStatus.OK, agent.build_control_room(sandbox_health=sb))
+                return
+
+            if path == "/api/box/inbox":
+                if settings.public_readonly and not self._is_authorized_mutation():
+                    self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "Caregiver sign-in required to list Box Inbox in read-only mode."})
+                    return
+                try:
+                    self._send_json(HTTPStatus.OK, agent.list_box_inbox())
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Box inbox list failed: %s", exc)
+                    self._send_json(HTTPStatus.BAD_GATEWAY, {"configured": agent.box.is_configured, "items": [], "error": "Could not reach Box Inbox."})
                 return
 
             if path == "/api/state":
@@ -349,6 +412,7 @@ def make_handler(settings: Settings, db: SahaDB, agent: SahaAgent):
                         "integrations": settings.integration_status(),
                         "user": self._current_user(),
                         "workos_enabled": agent.auth.is_configured,
+                        "box_enabled": agent.box.is_configured,
                     },
                 )
                 return
@@ -441,6 +505,10 @@ def make_handler(settings: Settings, db: SahaDB, agent: SahaAgent):
                 self.wfile.write(raw)
                 return
 
+            if path in ("/about", "/about.html"):
+                self._send_file(settings.web_dir / "about.html")
+                return
+
             if path in ("/pitch", "/pitch.html"):
                 self._send_file(settings.web_dir / "pitch.html")
                 return
@@ -488,7 +556,9 @@ def make_handler(settings: Settings, db: SahaDB, agent: SahaAgent):
                     audio_bytes = base64.b64decode(audio_b64, validate=True)
                     if not agent.voice.is_configured:
                         raise ValueError("Deepgram connector is not configured in this environment.")
-                    stt = agent.voice.transcribe(audio_bytes, content_type=raw_ct)
+                    t_stt = time.monotonic()
+                    stt = agent.voice.transcribe(audio_bytes, content_type=raw_ct, keyterms=agent.nova3_keyterms())
+                    stt_ms = round((time.monotonic() - t_stt) * 1000)
                     if not stt["text"]:
                         raise ValueError("Could not hear speech in that recording.")
                     res = agent.handle_turn(
@@ -497,7 +567,69 @@ def make_handler(settings: Settings, db: SahaDB, agent: SahaAgent):
                         input_mode="voice",
                         speak_reply=True,
                     )
-                    res["stt"] = stt
+                    res["stt"] = {**stt, "elapsed_ms": stt_ms}
+                    timings = {**(res.get("tool", {}).get("timings_ms") or {}), "stt": stt_ms}
+                    res["tool"] = {**res.get("tool", {}), "stt": res["stt"], "timings_ms": timings}
+                    db.update_conversation_tool(res["id"], res["tool"])
+                    self._send_json(HTTPStatus.OK, {"turn": res, "summary": agent.build_day_summary()})
+                    return
+
+                if path == "/api/samples/voice/test":
+                    if not agent.voice.is_configured:
+                        raise ValueError("Deepgram connector is not configured in this environment.")
+                    if not _cooldown_ok("voice_test", VOICE_TEST_COOLDOWN_SEC):
+                        self._send_json(HTTPStatus.TOO_MANY_REQUESTS, {"error": "Please wait a moment before running another voice test."})
+                        return
+                    settings.audio_dir.mkdir(parents=True, exist_ok=True)
+                    sample_wav = settings.audio_dir / "sample-mom-question.wav"
+                    with sample_wav_lock:
+                        if not sample_wav.exists() or sample_wav.stat().st_size <= 44:
+                            wav_bytes = agent.voice.speak("When is my next doctor appointment?")
+                            if not wav_bytes or len(wav_bytes) <= 44:
+                                raise RuntimeError("Could not synthesize Deepgram voice test clip.")
+                            tmp_wav = settings.audio_dir / f".sample-{uuid.uuid4().hex[:8]}.wav"
+                            tmp_wav.write_bytes(wav_bytes)
+                            os.replace(tmp_wav, sample_wav)
+                        else:
+                            wav_bytes = sample_wav.read_bytes()
+                    t_stt = time.monotonic()
+                    stt = agent.voice.transcribe(wav_bytes, content_type="audio/wav", keyterms=agent.nova3_keyterms())
+                    stt_ms = round((time.monotonic() - t_stt) * 1000)
+                    if not stt["text"]:
+                        raise RuntimeError("Deepgram Nova-3 returned an empty transcript.")
+                    res = agent.handle_turn(
+                        text=stt["text"],
+                        role="parent",
+                        input_mode="voice",
+                        speak_reply=True,
+                    )
+                    res["stt"] = {**stt, "elapsed_ms": stt_ms}
+                    timings = {**(res.get("tool", {}).get("timings_ms") or {}), "stt": stt_ms}
+                    res["tool"] = {**res.get("tool", {}), "stt": res["stt"], "timings_ms": timings}
+                    db.update_conversation_tool(res["id"], res["tool"])
+                    self._send_json(HTTPStatus.OK, {"turn": res, "summary": agent.build_day_summary()})
+                    return
+
+                if path == "/api/box/archive":
+                    if not _cooldown_ok("box_archive", BOX_COOLDOWN_SEC):
+                        self._send_json(HTTPStatus.TOO_MANY_REQUESTS, {"error": "Please wait a moment before archiving another care log."})
+                        return
+                    user = self._current_user()
+                    actor = (user.get("name") or user.get("email") or "") if user else ""
+                    auth_tag = "WorkOS caregiver" if user else "demo session"
+                    res = agent.archive_care_log_to_box(actor=actor, auth_tag=auth_tag)
+                    self._send_json(HTTPStatus.OK, {"archive": res, "summary": agent.build_day_summary()})
+                    return
+
+                m_box_scan = re.fullmatch(r"/api/box/inbox/([0-9]{1,32})/scan", path)
+                if m_box_scan:
+                    if not _cooldown_ok("box_scan", BOX_COOLDOWN_SEC):
+                        self._send_json(HTTPStatus.TOO_MANY_REQUESTS, {"error": "Please wait a moment before scanning another Box file."})
+                        return
+                    user = self._current_user()
+                    actor = (user.get("name") or user.get("email") or "") if user else ""
+                    auth_tag = "WorkOS caregiver" if user else "demo session"
+                    res = agent.scan_box_inbox_file(m_box_scan.group(1), actor=actor, auth_tag=auth_tag)
                     self._send_json(HTTPStatus.OK, {"turn": res, "summary": agent.build_day_summary()})
                     return
 
@@ -512,6 +644,7 @@ def make_handler(settings: Settings, db: SahaDB, agent: SahaAgent):
                         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Sample not found"})
                         return
                     extracted = agent.sandbox.extract_untrusted_file(target)
+                    sandbox_meta = agent.format_sandbox_forensics(extracted, fname)
                     res = agent.handle_turn(
                         text=extracted.get("text", "") or f"Uploaded {fname}",
                         role="parent",
@@ -519,11 +652,15 @@ def make_handler(settings: Settings, db: SahaDB, agent: SahaAgent):
                         active_pdf_flags=extracted.get("active_flags") or [],
                         speak_reply=True,
                     )
-                    res["sandbox"] = {
-                        "source": extracted.get("source"),
-                        "active_flags": extracted.get("active_flags") or [],
-                        "filename": fname,
-                    }
+                    res["sandbox"] = sandbox_meta
+                    timings = {**(res.get("tool", {}).get("timings_ms") or {}), "sandbox": sandbox_meta["elapsed_ms"]}
+                    if sandbox_meta.get("checkpoint_reset", {}).get("reset_ms"):
+                        timings["reset"] = sandbox_meta["checkpoint_reset"]["reset_ms"]
+                    res["tool"] = {**res.get("tool", {}), "sandbox": sandbox_meta, "timings_ms": timings}
+                    db.update_conversation_tool(res["id"], res["tool"])
+                    if sandbox_meta.get("checkpoint_reset", {}).get("restored"):
+                        cr = sandbox_meta["checkpoint_reset"]
+                        db.add_event("sandbox", "ok", _clock_now(), f"Sandbox restored to {cr['baseline']}", f"Checkpoint wipe verified clean in {cr['reset_ms']} ms after {fname[:32]}")
                     self._send_json(HTTPStatus.OK, {"turn": res, "summary": agent.build_day_summary()})
                     return
 
@@ -540,6 +677,7 @@ def make_handler(settings: Settings, db: SahaDB, agent: SahaAgent):
                         tmp_file = Path(td) / filename
                         tmp_file.write_bytes(raw_bytes)
                         extracted = agent.sandbox.extract_untrusted_file(tmp_file)
+                    sandbox_meta = agent.format_sandbox_forensics(extracted, filename)
                     res = agent.handle_turn(
                         text=extracted.get("text", "") or f"Uploaded {filename}",
                         role="parent",
@@ -547,10 +685,15 @@ def make_handler(settings: Settings, db: SahaDB, agent: SahaAgent):
                         active_pdf_flags=extracted.get("active_flags") or [],
                         speak_reply=True,
                     )
-                    res["sandbox"] = {
-                        "source": extracted.get("source"),
-                        "active_flags": extracted.get("active_flags") or [],
-                    }
+                    res["sandbox"] = sandbox_meta
+                    timings = {**(res.get("tool", {}).get("timings_ms") or {}), "sandbox": sandbox_meta["elapsed_ms"]}
+                    if sandbox_meta.get("checkpoint_reset", {}).get("reset_ms"):
+                        timings["reset"] = sandbox_meta["checkpoint_reset"]["reset_ms"]
+                    res["tool"] = {**res.get("tool", {}), "sandbox": sandbox_meta, "timings_ms": timings}
+                    db.update_conversation_tool(res["id"], res["tool"])
+                    if sandbox_meta.get("checkpoint_reset", {}).get("restored"):
+                        cr = sandbox_meta["checkpoint_reset"]
+                        db.add_event("sandbox", "ok", _clock_now(), f"Sandbox restored to {cr['baseline']}", f"Checkpoint wipe verified clean in {cr['reset_ms']} ms after {filename[:32]}")
                     self._send_json(HTTPStatus.OK, {"turn": res, "summary": agent.build_day_summary()})
                     return
 
@@ -573,18 +716,25 @@ def make_handler(settings: Settings, db: SahaDB, agent: SahaAgent):
                     if not db.resolve_alert(m_al.group(1)):
                         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Alert not found"})
                         return
+                    user = self._current_user()
+                    actor = (user.get("name") or user.get("email")) if user else agent.get_profile()["caregiver_name"]
+                    auth_tag = "WorkOS caregiver" if user else "demo session"
+                    db.add_event("safety", "ok", _clock_now(), "Safety warning reviewed", f"Reviewed by {actor} ({auth_tag})")
                     self._send_json(HTTPStatus.OK, {"ok": True, "summary": agent.build_day_summary()})
                     return
 
                 if path == "/api/sandbox/drill":
-                    now = time.monotonic()
-                    with drill_lock:
-                        if now - last_drill_ts["at"] < DRILL_COOLDOWN_SEC:
-                            self._send_json(HTTPStatus.TOO_MANY_REQUESTS, {"error": "Please wait a few seconds before running another drill."})
-                            return
-                        last_drill_ts["at"] = now
+                    if not _cooldown_ok("drill", DRILL_COOLDOWN_SEC):
+                        self._send_json(HTTPStatus.TOO_MANY_REQUESTS, {"error": "Please wait a few seconds before running another drill."})
+                        return
                     res = agent.sandbox.run_drill()
-                    passed = bool(res.get("egress_blocked")) and not bool(res.get("canary_exfiltrated"))
+                    passed = (
+                        bool(res.get("egress_blocked"))
+                        and bool(res.get("fs_blocked", True))
+                        and bool(res.get("bwrap_used", True))
+                        and bool(res.get("host_canary_isolated", True))
+                        and not bool(res.get("canary_exfiltrated"))
+                    )
                     bytes_out = res.get("bytes_exfiltrated")
                     bytes_txt = "unknown bytes" if bytes_out is None or bytes_out < 0 else f"{bytes_out} bytes"
                     db.add_event(
@@ -609,17 +759,17 @@ def make_handler(settings: Settings, db: SahaDB, agent: SahaAgent):
                         caregiver_name=caregiver_name,
                         emergency_contact=emergency_contact or "Local emergency services or neighbor",
                     )
-                    db.add_event("profile", "ok", "Now", "Updated family profile", f"{profile['parent_name']} / {profile['caregiver_name']}")
+                    db.add_event("profile", "ok", _clock_now(), "Updated family profile", f"{profile['parent_name']} / {profile['caregiver_name']}")
                     self._send_json(HTTPStatus.OK, {"profile": profile, "summary": agent.build_day_summary()})
                     return
 
                 if path == "/api/medicines":
                     body = self._read_json(max_bytes=4096)
-                    name = _str_field(body, "name")
-                    dose = _str_field(body, "dose")
+                    name = redact_sensitive(_str_field(body, "name"))
+                    dose = redact_sensitive(_str_field(body, "dose"))
                     schedule_time = _str_field(body, "schedule_time")
                     slot = _str_field(body, "slot", "Morning") or "Morning"
-                    notes = _str_field(body, "notes")
+                    notes = redact_sensitive(_str_field(body, "notes"))
                     raw_wf = body.get("with_food", True)
                     if not isinstance(raw_wf, bool):
                         raise ValueError("with_food must be a boolean.")
@@ -641,7 +791,7 @@ def make_handler(settings: Settings, db: SahaDB, agent: SahaAgent):
                             "notes": notes,
                         }
                     )
-                    db.add_event("dose", "ok", "Now", f"Added {name} {dose}", f"Scheduled at {schedule_time} ({slot})")
+                    db.add_event("dose", "ok", _clock_now(), f"Added {name} {dose}", f"Scheduled at {schedule_time} ({slot})")
                     self._send_json(HTTPStatus.CREATED, {"medicine": med, "summary": agent.build_day_summary()})
                     return
 
@@ -652,11 +802,11 @@ def make_handler(settings: Settings, db: SahaDB, agent: SahaAgent):
                     if not existing:
                         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Medicine not found"})
                         return
-                    name = _str_field(body, "name", existing["name"]) if "name" in body else existing["name"]
-                    dose = _str_field(body, "dose", existing["dose"]) if "dose" in body else existing["dose"]
+                    name = redact_sensitive(_str_field(body, "name", existing["name"])) if "name" in body else existing["name"]
+                    dose = redact_sensitive(_str_field(body, "dose", existing["dose"])) if "dose" in body else existing["dose"]
                     schedule_time = _str_field(body, "schedule_time", existing["schedule_time"]) if "schedule_time" in body else existing["schedule_time"]
                     slot = (_str_field(body, "slot", existing["slot"]) if "slot" in body else existing["slot"]) or existing["slot"]
-                    notes = _str_field(body, "notes", existing["notes"]) if "notes" in body else existing["notes"]
+                    notes = redact_sensitive(_str_field(body, "notes", existing["notes"])) if "notes" in body else existing["notes"]
                     raw_wf = body.get("with_food", existing["with_food"])
                     if not isinstance(raw_wf, bool):
                         raise ValueError("with_food must be a boolean.")
@@ -675,20 +825,20 @@ def make_handler(settings: Settings, db: SahaDB, agent: SahaAgent):
                             "notes": notes,
                         }
                     )
-                    db.add_event("dose", "ok", "Now", f"Updated {med['name']} {med['dose']}", f"Scheduled at {med['schedule_time']} ({med['slot']})")
+                    db.add_event("dose", "ok", _clock_now(), f"Updated {med['name']} {med['dose']}", f"Scheduled at {med['schedule_time']} ({med['slot']})")
                     self._send_json(HTTPStatus.OK, {"medicine": med, "summary": agent.build_day_summary()})
                     return
 
                 if path == "/api/tasks":
                     body = self._read_json(max_bytes=4096)
-                    title = _str_field(body, "title")
+                    title = redact_sensitive(_str_field(body, "title"))
                     due_label = _str_field(body, "due_label", "Today") or "Today"
                     assignee = _str_field(body, "assignee") or agent.get_profile()["parent_name"]
                     if not title or len(title) > 180:
                         raise ValueError("Task title is required (max 180 chars).")
                     tid = f"task-{uuid.uuid4().hex[:8]}"
                     task = db.add_task(tid, title, due_label[:60], assignee[:80])
-                    db.add_event("task", "ok", "Now", f"Added task: {title[:60]}", f"{due_label} · {assignee}")
+                    db.add_event("task", "ok", _clock_now(), f"Added task: {title[:60]}", f"{due_label} · {assignee}")
                     self._send_json(HTTPStatus.CREATED, {"task": task, "summary": agent.build_day_summary()})
                     return
 
@@ -702,16 +852,16 @@ def make_handler(settings: Settings, db: SahaDB, agent: SahaAgent):
                     if not task:
                         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Task not found"})
                         return
-                    db.add_event("task", "ok", "Now", f"Task marked {new_status}", task["title"][:120])
+                    db.add_event("task", "ok", _clock_now(), f"Task marked {new_status}", task["title"][:120])
                     self._send_json(HTTPStatus.OK, {"task": task, "summary": agent.build_day_summary()})
                     return
 
                 if path == "/api/memories":
                     body = self._read_json(max_bytes=8192)
-                    title = _str_field(body, "title")
-                    text = _str_field(body, "text")
+                    title = redact_sensitive(_str_field(body, "title"))
+                    text = redact_sensitive(_str_field(body, "text"))
                     kind = (_str_field(body, "kind", "note") or "note").lower()
-                    tags = _str_field(body, "tags") or f"{kind} {title}"
+                    tags = redact_sensitive(_str_field(body, "tags") or f"{kind} {title}")
                     if kind not in ALLOWED_MEMORY_KINDS:
                         raise ValueError("Invalid memory kind.")
                     if not title or not text:
@@ -724,7 +874,7 @@ def make_handler(settings: Settings, db: SahaDB, agent: SahaAgent):
                     synced = (not agent.memory.is_configured) or (src == "pinecone_gateway")
                     if src != "local_index":
                         db.upsert_memory(mid, kind, title, text, tags, src)
-                    db.add_event("memory", "ok" if synced else "warn", "Now", f"Added memory: {title[:40]}", f"Stored via {src}")
+                    db.add_event("memory", "ok" if synced else "warn", _clock_now(), f"Added memory: {title[:40]}", f"Stored via {src}")
                     self._send_json(HTTPStatus.CREATED, {"id": mid, "source": src, "synced": synced})
                     return
 
@@ -736,10 +886,10 @@ def make_handler(settings: Settings, db: SahaDB, agent: SahaAgent):
                     if not existing:
                         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Memory not found"})
                         return
-                    title = _str_field(body, "title", existing["title"]) if "title" in body else existing["title"]
-                    text = _str_field(body, "text", existing["text"]) if "text" in body else existing["text"]
+                    title = redact_sensitive(_str_field(body, "title", existing["title"])) if "title" in body else existing["title"]
+                    text = redact_sensitive(_str_field(body, "text", existing["text"])) if "text" in body else existing["text"]
                     kind = (_str_field(body, "kind", existing["kind"]) if "kind" in body else existing["kind"]).lower()
-                    tags = _str_field(body, "tags", existing.get("tags", "")) if "tags" in body else existing.get("tags", f"{kind} {title}")
+                    tags = redact_sensitive(_str_field(body, "tags", existing.get("tags", ""))) if "tags" in body else existing.get("tags", f"{kind} {title}")
                     if kind not in ALLOWED_MEMORY_KINDS or not title or not text:
                         raise ValueError("Valid kind, title, and text are required.")
                     if len(title) > 140 or len(text) > 1800:
@@ -749,7 +899,7 @@ def make_handler(settings: Settings, db: SahaDB, agent: SahaAgent):
                     synced = (not agent.memory.is_configured) or (src == "pinecone_gateway")
                     if src != "local_index":
                         db.upsert_memory(mid, kind, title, text, tags, src)
-                    db.add_event("memory", "ok" if synced else "warn", "Now", f"Updated memory: {title[:40]}", f"Synced via {src}")
+                    db.add_event("memory", "ok" if synced else "warn", _clock_now(), f"Updated memory: {title[:40]}", f"Synced via {src}")
                     self._send_json(HTTPStatus.OK, {"id": mid, "source": src, "synced": synced})
                     return
 

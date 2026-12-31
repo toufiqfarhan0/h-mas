@@ -330,6 +330,14 @@ class SahaDB:
             )
             self._conn.commit()
 
+    def update_conversation_tool(self, conv_id: str, tool: dict[str, Any]) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE conversations SET tool_json = ? WHERE id = ?",
+                (json.dumps(tool), conv_id),
+            )
+            self._conn.commit()
+
     def list_conversations(self, limit: int = 20) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute("SELECT * FROM conversations ORDER BY created_at DESC, rowid DESC LIMIT ?", (limit,)).fetchall()
