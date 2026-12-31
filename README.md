@@ -4,7 +4,7 @@
 
 Built for **Fly.io Hack-mas 2026** (December 26, 2026 – January 1, 2027).
 
-**Live demo:** [https://promise-ctrl-cakxi.sprites.app](https://promise-ctrl-cakxi.sprites.app) · **Judge guide (`/about`):** [https://promise-ctrl-cakxi.sprites.app/about](https://promise-ctrl-cakxi.sprites.app/about) · **Pitch deck (9 slides):** [https://promise-ctrl-cakxi.sprites.app/pitch](https://promise-ctrl-cakxi.sprites.app/pitch)
+**Live demo:** [https://promise-ctrl-cakxi.sprites.app](https://promise-ctrl-cakxi.sprites.app) · **Live walkthrough (YouTube):** [https://youtu.be/_78AnEFCaFM](https://youtu.be/_78AnEFCaFM) · **Judge guide (`/about`):** [https://promise-ctrl-cakxi.sprites.app/about](https://promise-ctrl-cakxi.sprites.app/about) · **Pitch deck (9 slides):** [https://promise-ctrl-cakxi.sprites.app/pitch](https://promise-ctrl-cakxi.sprites.app/pitch)
 
 ![Saha — Mom's day live dashboard on Fly.io Sprites](docs/assets/saha-hero.png)
 
