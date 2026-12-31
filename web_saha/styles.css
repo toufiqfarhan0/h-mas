@@ -778,6 +778,173 @@ input[type="text"], input[type="search"], textarea, select {
   gap: 14px;
 }
 
+/* Global Top-Bar Progress Line, Inline Spinners, Loading Panels & Shimmer Skeletons */
+.top-loader {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2.5px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms var(--ease-ui);
+}
+.top-loader.is-active { opacity: 1; }
+.top-loader::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -35%;
+  width: 35%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, var(--apple), var(--good), transparent);
+  animation: topSlide 1.15s var(--ease-ui) infinite;
+}
+@keyframes topSlide {
+  0% { left: -35%; width: 35%; }
+  55% { left: 45%; width: 42%; }
+  100% { left: 105%; width: 30%; }
+}
+
+.spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--hairline-strong);
+  border-top-color: var(--good);
+  border-radius: 50%;
+  flex-shrink: 0;
+  animation: sahaSpin 0.72s linear infinite;
+}
+@keyframes sahaSpin {
+  to { transform: rotate(360deg); }
+}
+
+.btn.is-loading {
+  position: relative;
+  cursor: progress;
+  opacity: 0.88;
+}
+.btn.is-loading::before {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 7px;
+  vertical-align: -1.5px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: sahaSpin 0.72s linear infinite;
+}
+
+.chip.is-loading {
+  border-color: var(--good-border);
+  background: var(--good-bg);
+  color: var(--good);
+  cursor: progress;
+}
+.chip.is-loading::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  vertical-align: -1px;
+  border: 1.8px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: sahaSpin 0.72s linear infinite;
+}
+
+.loading-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--good-border);
+  background: var(--good-bg);
+  border-radius: var(--radius-sm);
+}
+.loading-card__body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.loading-card__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.loading-card__title {
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--forest);
+}
+.loading-card__elapsed {
+  font-size: 12px;
+  color: var(--good);
+  font-weight: 600;
+}
+.loading-card__stage {
+  font-size: 13px;
+  color: var(--moss);
+}
+.loading-card__bar {
+  position: relative;
+  height: 4px;
+  margin-top: 6px;
+  border-radius: 999px;
+  background: rgba(37, 107, 28, 0.14);
+  overflow: hidden;
+}
+.loading-card__bar::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -40%;
+  width: 40%;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--apple);
+  animation: topSlide 1.25s var(--ease-ui) infinite;
+}
+
+.skel {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--mint-2);
+}
+.skel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.65), transparent);
+  animation: skelShimmer 1.3s ease-in-out infinite;
+}
+@keyframes skelShimmer {
+  100% { transform: translateX(100%); }
+}
+.skel-slot { height: 152px; border: 1px solid var(--hairline); }
+.skel-row { height: 58px; border: 1px solid var(--hairline); }
+.skel-card { height: 112px; border: 1px solid var(--hairline); }
+.skel-pill { width: 92px; height: 26px; border-radius: 999px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .top-loader::before, .spinner, .btn.is-loading::before, .chip.is-loading::before,
+  .loading-card__bar::after, .skel::after {
+    animation: none;
+  }
+  .top-loader::before { left: 0; width: 100%; opacity: 0.45; }
+  .loading-card__bar::after { left: 0; width: 55%; }
+}
+
 @media (max-width: 980px) {
   .integrations-grid { grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); }
   .cr-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }

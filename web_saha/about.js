@@ -108,8 +108,13 @@
     }
   }
 
-  init().catch((err) => {
-    const elSummary = document.getElementById("ab-ctrl-summary");
-    if (elSummary) elSummary.textContent = `Could not load live telemetry: ${err.message}`;
-  });
+  init()
+    .catch((err) => {
+      const elSummary = document.getElementById("ab-ctrl-summary");
+      if (elSummary) elSummary.textContent = `Could not load live telemetry: ${err.message}`;
+    })
+    .finally(() => {
+      const bar = document.getElementById("top-loader");
+      if (bar) bar.classList.remove("is-active");
+    });
 })();

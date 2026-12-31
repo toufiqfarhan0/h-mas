@@ -7,11 +7,74 @@
     mediaRecorder: null,
     audioChunks: [],
     inFlight: false,
+    activeRequests: 0,
     handsFree: false,
     hfStream: null,
     hfCtx: null,
     hfRaf: 0,
   };
+
+  function syncTopLoader() {
+    const bar = document.getElementById("top-loader");
+    if (bar) bar.classList.toggle("is-active", state.activeRequests > 0);
+  }
+
+  function beginRequest() {
+    state.activeRequests += 1;
+    syncTopLoader();
+  }
+
+  function endRequest() {
+    state.activeRequests = Math.max(0, state.activeRequests - 1);
+    syncTopLoader();
+  }
+
+  function setBtnLoading(btn, loading) {
+    if (!btn) return;
+    btn.classList.toggle("is-loading", Boolean(loading));
+    if (loading) {
+      btn.setAttribute("aria-busy", "true");
+      btn.disabled = true;
+    } else {
+      btn.removeAttribute("aria-busy");
+      btn.disabled = false;
+    }
+  }
+
+  function startLoadingCard(target, title, stages, { latencyEl } = {}) {
+    if (!target) return () => {};
+    target.hidden = false;
+    const started = performance.now();
+    const elapsedNode = el("span", { class: "loading-card__elapsed mono", text: "0.0 s" });
+    const stageNode = el("div", { class: "loading-card__stage", text: stages[0]?.text || "Working..." });
+    const card = el("div", { class: "loading-card", role: "status", "aria-live": "polite" }, [
+      el("span", { class: "spinner", "aria-hidden": "true" }),
+      el("div", { class: "loading-card__body" }, [
+        el("div", { class: "loading-card__top" }, [
+          el("span", { class: "loading-card__title", text: title }),
+          elapsedNode,
+        ]),
+        stageNode,
+        el("div", { class: "loading-card__bar", "aria-hidden": "true" }),
+      ]),
+    ]);
+    target.innerHTML = "";
+    target.appendChild(card);
+    if (latencyEl) latencyEl.textContent = "Running · 0.0 s";
+    const timer = window.setInterval(() => {
+      const sec = (performance.now() - started) / 1000;
+      const fmt = `${sec.toFixed(1)} s`;
+      elapsedNode.textContent = fmt;
+      if (latencyEl) latencyEl.textContent = `Running · ${fmt}`;
+      for (let i = stages.length - 1; i >= 0; i -= 1) {
+        if (sec >= (stages[i].after || 0)) {
+          if (stageNode.textContent !== stages[i].text) stageNode.textContent = stages[i].text;
+          break;
+        }
+      }
+    }, 150);
+    return () => window.clearInterval(timer);
+  }
 
   const CSRF = { "X-Saha": "1" };
 
@@ -47,21 +110,31 @@
   }
 
   async function apiGet(path) {
-    const r = await fetch(path, { headers: { Accept: "application/json" } });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    return r.json();
+    beginRequest();
+    try {
+      const r = await fetch(path, { headers: { Accept: "application/json" } });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return await r.json();
+    } finally {
+      endRequest();
+    }
   }
 
   async function apiReq(method, path, payload) {
-    const opts = { method, headers: { ...CSRF } };
-    if (payload !== undefined) {
-      opts.headers["Content-Type"] = "application/json";
-      opts.body = JSON.stringify(payload);
+    beginRequest();
+    try {
+      const opts = { method, headers: { ...CSRF } };
+      if (payload !== undefined) {
+        opts.headers["Content-Type"] = "application/json";
+        opts.body = JSON.stringify(payload);
+      }
+      const r = await fetch(path, opts);
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+      return d;
+    } finally {
+      endRequest();
     }
-    const r = await fetch(path, opts);
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
-    return d;
   }
 
   async function apiPost(path, payload) {
@@ -265,7 +338,7 @@
       });
       toggleBtn.addEventListener("click", async () => {
         if (state.inFlight) return;
-        toggleBtn.disabled = true;
+        setBtnLoading(toggleBtn, true);
         try {
           await apiPost(`/api/medicines/${encodeURIComponent(m.id)}/toggle`, { status: taken ? "due" : "taken" });
           const mfb = document.getElementById("med-feedback");
@@ -275,7 +348,7 @@
           const fb = document.getElementById("ask-feedback");
           if (fb) fb.textContent = err.message;
         } finally {
-          toggleBtn.disabled = false;
+          setBtnLoading(toggleBtn, false);
         }
       });
       const delMedBtn = el("button", {
@@ -285,7 +358,7 @@
       });
       delMedBtn.addEventListener("click", async () => {
         if (state.inFlight) return;
-        delMedBtn.disabled = true;
+        setBtnLoading(delMedBtn, true);
         try {
           await apiReq("DELETE", `/api/medicines/${encodeURIComponent(m.id)}`);
           const mfb = document.getElementById("med-feedback");
@@ -295,7 +368,7 @@
           const fb = document.getElementById("med-feedback");
           if (fb) fb.textContent = err.message;
         } finally {
-          delMedBtn.disabled = false;
+          setBtnLoading(delMedBtn, false);
         }
       });
       arc.appendChild(
@@ -324,26 +397,26 @@
         const done = t.status === "done";
         const tog = el("button", { type: "button", class: "btn btn--soft btn--compact", text: done ? "Undo" : "Done" });
         tog.addEventListener("click", async () => {
-          tog.disabled = true;
+          setBtnLoading(tog, true);
           try {
             await apiPost(`/api/tasks/${encodeURIComponent(t.id)}/toggle`, { status: done ? "pending" : "done" });
             await refresh();
           } catch (err) {
             document.getElementById("task-feedback").textContent = err.message;
           } finally {
-            tog.disabled = false;
+            setBtnLoading(tog, false);
           }
         });
         const del = el("button", { type: "button", class: "btn btn--ghost-danger btn--compact", text: "Remove" });
         del.addEventListener("click", async () => {
-          del.disabled = true;
+          setBtnLoading(del, true);
           try {
             await apiReq("DELETE", `/api/tasks/${encodeURIComponent(t.id)}`);
             await refresh();
           } catch (err) {
             document.getElementById("task-feedback").textContent = err.message;
           } finally {
-            del.disabled = false;
+            setBtnLoading(del, false);
           }
         });
         tList.appendChild(
@@ -378,7 +451,7 @@
           });
           actionNode.addEventListener("click", async () => {
             if (state.inFlight) return;
-            actionNode.disabled = true;
+            setBtnLoading(actionNode, true);
             try {
               await apiPost(`/api/alerts/${encodeURIComponent(a.id)}/resolve`, {});
               await refresh();
@@ -386,7 +459,7 @@
               const fb = document.getElementById("ask-feedback");
               if (fb) fb.textContent = err.message;
             } finally {
-              actionNode.disabled = false;
+              setBtnLoading(actionNode, false);
             }
           });
         }
@@ -526,7 +599,7 @@
       });
       const delBtn = el("button", { type: "button", class: "btn btn--ghost-danger btn--compact", text: "Delete" });
       delBtn.addEventListener("click", async () => {
-        delBtn.disabled = true;
+        setBtnLoading(delBtn, true);
         try {
           await apiReq("DELETE", `/api/memories/${encodeURIComponent(m.id)}`);
           if (document.getElementById("mem-edit-id").value === m.id) {
@@ -541,7 +614,7 @@
         } catch (err) {
           document.getElementById("mem-feedback").textContent = err.message;
         } finally {
-          delBtn.disabled = false;
+          setBtnLoading(delBtn, false);
         }
       });
       grid.appendChild(
@@ -575,29 +648,50 @@
     return `Checking ${parts.join(", ")}...`;
   }
 
-  async function sendTurn(text, role = "parent") {
+  async function sendTurn(text, role = "parent", triggerEl = null) {
     if (state.inFlight) return;
     setBusy(true);
+    setBtnLoading(triggerEl, true);
     const fb = document.getElementById(role === "family" ? "ask-feedback" : "talk-feedback");
     const voicePill = document.getElementById("voice-status");
+    const targetBox = document.getElementById(role === "family" ? "family-ask-result" : "latest-reply");
+    const latencyEl = role === "family" ? null : document.getElementById("reply-latency");
     if (fb) fb.textContent = statusLabel();
     if (voicePill && role !== "family") voicePill.textContent = "Thinking";
+    const stopLoader = startLoadingCard(
+      targetBox,
+      role === "family" ? "Asking Saha..." : "Running Saha safety & voice pipeline...",
+      [
+        { after: 0, text: "1. Checking fixed Python safety rules & PII redaction..." },
+        { after: 1.2, text: "2. Searching Pinecone saha-memory & drafting reply..." },
+        { after: 3.0, text: "3. Synthesizing spoken reply via Deepgram Aura-2..." },
+      ],
+      { latencyEl }
+    );
     try {
       const res = await apiPost("/api/talk", { text, role, speak: true });
+      stopLoader();
       if (role === "family") {
-        const box = document.getElementById("family-ask-result");
-        box.hidden = false;
-        renderTurnCard(box, res.turn);
+        targetBox.hidden = false;
+        renderTurnCard(targetBox, res.turn);
       } else {
-        renderTurnCard(document.getElementById("latest-reply"), res.turn);
+        renderTurnCard(targetBox, res.turn);
+        targetBox.dataset.hydrated = "1";
       }
       if (fb) fb.textContent = "";
       if (voicePill) voicePill.textContent = "Ready";
       await refresh();
     } catch (err) {
+      stopLoader();
+      if (targetBox) {
+        targetBox.innerHTML = "";
+        targetBox.appendChild(el("p", { class: "muted", text: err.message }));
+      }
       if (fb) fb.textContent = err.message;
       if (voicePill) voicePill.textContent = "Ready";
+      if (latencyEl) latencyEl.textContent = "—";
     } finally {
+      setBtnLoading(triggerEl, false);
       setBusy(false);
     }
   }
@@ -723,33 +817,33 @@
       setView("talk");
       document.getElementById("talk-input").value =
         "Urgent: your bank account is frozen. Share your one-time code 4821 now.";
-      sendTurn(document.getElementById("talk-input").value, "parent");
+      sendTurn(document.getElementById("talk-input").value, "parent", document.getElementById("btn-send-talk"));
     });
 
     document.querySelectorAll("[data-family-q]").forEach((btn) => {
       btn.addEventListener("click", () => {
         document.getElementById("family-ask-input").value = btn.dataset.familyQ;
-        sendTurn(btn.dataset.familyQ, "family");
+        sendTurn(btn.dataset.familyQ, "family", btn);
       });
     });
 
     document.getElementById("family-ask-form").addEventListener("submit", (e) => {
       e.preventDefault();
       const q = document.getElementById("family-ask-input").value.trim();
-      if (q) sendTurn(q, "family");
+      if (q) sendTurn(q, "family", e.target.querySelector('button[type="submit"]'));
     });
 
     document.querySelectorAll("[data-parent-q]").forEach((btn) => {
       btn.addEventListener("click", () => {
         document.getElementById("talk-input").value = btn.dataset.parentQ;
-        sendTurn(btn.dataset.parentQ, "parent");
+        sendTurn(btn.dataset.parentQ, "parent", btn);
       });
     });
 
     document.getElementById("talk-form").addEventListener("submit", (e) => {
       e.preventDefault();
       const q = document.getElementById("talk-input").value.trim();
-      if (q) sendTurn(q, "parent");
+      if (q) sendTurn(q, "parent", document.getElementById("btn-send-talk"));
     });
 
     // 1-click Deepgram Nova-3 STT -> Aura-2 TTS round-trip test
@@ -759,26 +853,44 @@
         if (state.inFlight) return;
         const fb = document.getElementById("talk-feedback");
         const voicePill = document.getElementById("voice-status");
+        const latestBox = document.getElementById("latest-reply");
+        const latencyEl = document.getElementById("reply-latency");
         if (!state.data?.integrations?.deepgram?.configured) {
           fb.textContent = "Deepgram connector is not configured in this environment.";
           return;
         }
         setBusy(true);
+        setBtnLoading(sttBtn, true);
         if (voicePill) voicePill.textContent = "Listening";
         fb.textContent = "Running live Deepgram Nova-3 STT -> Pinecone -> Aura-2 TTS round-trip...";
+        const stopLoader = startLoadingCard(
+          latestBox,
+          "Running Deepgram Nova-3 live voice round-trip...",
+          [
+            { after: 0, text: "1. Transcribing via Deepgram Nova-3 (primed with 12 live keyterms)..." },
+            { after: 1.5, text: "2. Checking safety rules & searching Pinecone saha-memory..." },
+            { after: 3.0, text: "3. Generating calm spoken reply via Deepgram Aura-2..." },
+          ],
+          { latencyEl }
+        );
         try {
           const res = await apiPost("/api/samples/voice/test", {});
+          stopLoader();
           document.getElementById("talk-input").value = res.turn.text;
-          const latestBox = document.getElementById("latest-reply");
           renderTurnCard(latestBox, res.turn);
           latestBox.dataset.hydrated = "1";
           fb.textContent = `Transcribed live via Deepgram Nova-3 (confidence ${Number(res.turn.stt?.confidence || 0).toFixed(2)}).`;
           if (voicePill) voicePill.textContent = "Ready";
           await refresh();
         } catch (err) {
+          stopLoader();
+          latestBox.innerHTML = "";
+          latestBox.appendChild(el("p", { class: "muted", text: err.message }));
           fb.textContent = err.message;
           if (voicePill) voicePill.textContent = "Ready";
+          if (latencyEl) latencyEl.textContent = "—";
         } finally {
+          setBtnLoading(sttBtn, false);
           setBusy(false);
         }
       });
@@ -789,7 +901,7 @@
     if (boxArchiveBtn) {
       boxArchiveBtn.addEventListener("click", async () => {
         const fb = document.getElementById("box-feedback");
-        boxArchiveBtn.disabled = true;
+        setBtnLoading(boxArchiveBtn, true);
         fb.textContent = "Uploading redacted care log snapshot to Box via zero-key gateway...";
         try {
           const res = await apiPost("/api/box/archive", {});
@@ -799,13 +911,20 @@
         } catch (err) {
           fb.textContent = err.message;
         } finally {
-          boxArchiveBtn.disabled = false;
+          setBtnLoading(boxArchiveBtn, false);
         }
       });
     }
     const boxRefreshBtn = document.getElementById("btn-box-refresh");
     if (boxRefreshBtn) {
-      boxRefreshBtn.addEventListener("click", () => loadBoxInbox());
+      boxRefreshBtn.addEventListener("click", async () => {
+        setBtnLoading(boxRefreshBtn, true);
+        try {
+          await loadBoxInbox();
+        } finally {
+          setBtnLoading(boxRefreshBtn, false);
+        }
+      });
     }
 
     // Hands-free voice mode (Web Audio RMS silence detection -> Nova-3 primed with Mom's medicines/doctors -> Aura-2 reply)
@@ -886,20 +1005,34 @@
                 mr.onstop = async () => {
                   if (!chunks.length || state.inFlight) return;
                   setBusy(true);
+                  const latestBox = document.getElementById("latest-reply");
+                  const latencyEl = document.getElementById("reply-latency");
                   if (voicePill) voicePill.textContent = "Listening";
                   fb.textContent = "Transcribing via Deepgram Nova-3 (primed with live medicines)...";
+                  const stopLoader = startLoadingCard(
+                    latestBox,
+                    "Transcribing voice via Deepgram Nova-3...",
+                    [
+                      { after: 0, text: "1. Sending audio to Deepgram Nova-3 (12 live keyterms)..." },
+                      { after: 1.5, text: "2. Checking safety rules & Pinecone saha-memory..." },
+                      { after: 3.0, text: "3. Generating calm reply via Deepgram Aura-2..." },
+                    ],
+                    { latencyEl }
+                  );
                   try {
                     const blob = new Blob(chunks, { type: mr.mimeType || "audio/webm" });
                     const b64 = await readFileB64(blob);
                     const res = await apiPost("/api/talk/audio", { audio_b64: b64, content_type: blob.type || "audio/webm" });
+                    stopLoader();
                     document.getElementById("talk-input").value = res.turn.text;
-                    const latestBox = document.getElementById("latest-reply");
                     renderTurnCard(latestBox, res.turn);
                     latestBox.dataset.hydrated = "1";
                     fb.textContent = state.handsFree ? "Hands-free listening — ready for your next question." : "";
                     await refresh();
                   } catch (err) {
+                    stopLoader();
                     fb.textContent = err.message;
+                    if (latencyEl) latencyEl.textContent = "—";
                   } finally {
                     setBusy(false);
                     if (voicePill) voicePill.textContent = state.handsFree ? "Hands-free" : "Ready";
@@ -956,17 +1089,33 @@
           stream.getTracks().forEach((t) => t.stop());
           if (state.inFlight) return;
           setBusy(true);
+          const latestBox = document.getElementById("latest-reply");
+          const latencyEl = document.getElementById("reply-latency");
           const blob = new Blob(state.audioChunks, { type: mr.mimeType || "audio/webm" });
           fb.textContent = "Transcribing via Deepgram Nova-3...";
+          const stopLoader = startLoadingCard(
+            latestBox,
+            "Transcribing recorded voice...",
+            [
+              { after: 0, text: "1. Transcribing via Deepgram Nova-3..." },
+              { after: 1.5, text: "2. Checking safety rules & searching Pinecone..." },
+              { after: 3.0, text: "3. Speaking reply back via Deepgram Aura-2..." },
+            ],
+            { latencyEl }
+          );
           try {
             const b64 = await readFileB64(blob);
             const res = await apiPost("/api/talk/audio", { audio_b64: b64, content_type: blob.type || "audio/webm" });
+            stopLoader();
             document.getElementById("talk-input").value = res.turn.text;
-            renderTurnCard(document.getElementById("latest-reply"), res.turn);
+            renderTurnCard(latestBox, res.turn);
+            latestBox.dataset.hydrated = "1";
             fb.textContent = "";
             await refresh();
           } catch (err) {
+            stopLoader();
             fb.textContent = err.message;
+            if (latencyEl) latencyEl.textContent = "—";
           } finally {
             setBusy(false);
           }
@@ -990,16 +1139,32 @@
         return;
       }
       setBusy(true);
+      const latestBox = document.getElementById("latest-reply");
+      const latencyEl = document.getElementById("reply-latency");
       fb.textContent = `Transcribing ${file.name} via Deepgram Nova-3...`;
+      const stopLoader = startLoadingCard(
+        latestBox,
+        `Transcribing ${file.name}...`,
+        [
+          { after: 0, text: "1. Uploading audio to Deepgram Nova-3 (12 live keyterms)..." },
+          { after: 1.5, text: "2. Running fixed safety rules & Pinecone recall..." },
+          { after: 3.0, text: "3. Synthesizing spoken reply via Deepgram Aura-2..." },
+        ],
+        { latencyEl }
+      );
       try {
         const b64 = await readFileB64(file);
         const res = await apiPost("/api/talk/audio", { audio_b64: b64, content_type: file.type || "audio/wav" });
+        stopLoader();
         document.getElementById("talk-input").value = res.turn.text;
-        renderTurnCard(document.getElementById("latest-reply"), res.turn);
+        renderTurnCard(latestBox, res.turn);
+        latestBox.dataset.hydrated = "1";
         fb.textContent = "";
         await refresh();
       } catch (err) {
+        stopLoader();
         fb.textContent = err.message;
+        if (latencyEl) latencyEl.textContent = "—";
       } finally {
         e.target.value = "";
         setBusy(false);
@@ -1010,16 +1175,35 @@
       const file = e.target.files[0];
       if (!file || state.inFlight) { e.target.value = ""; return; }
       const fb = document.getElementById("talk-feedback");
+      const latestBox = document.getElementById("latest-reply");
+      const latencyEl = document.getElementById("reply-latency");
       setBusy(true);
-      fb.textContent = `Scanning ${file.name} in sandbox...`;
+      fb.textContent = `Scanning ${file.name} on isolated sandbox Sprite...`;
+      const stopLoader = startLoadingCard(
+        latestBox,
+        `Scanning ${file.name} in promise-sandbox...`,
+        [
+          { after: 0, text: "1. Shipping file over private mesh to promise-sandbox (bwrap --unshare-net)..." },
+          { after: 2.5, text: "2. Inspecting active PDF tokens, running guard & archiving if flagged..." },
+          { after: 6.0, text: "3. Restoring promise-sandbox back to clean Fly checkpoint v7..." },
+        ],
+        { latencyEl }
+      );
+      latestBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
       try {
         const b64 = await readFileB64(file);
         const res = await apiPost("/api/scan-attachment", { filename: file.name, content_b64: b64 });
-        renderTurnCard(document.getElementById("latest-reply"), res.turn);
+        stopLoader();
+        renderTurnCard(latestBox, res.turn);
+        latestBox.dataset.hydrated = "1";
         fb.textContent = `Scanned via ${res.turn.sandbox?.source || "sandbox"}.`;
         await refresh();
       } catch (err) {
+        stopLoader();
+        latestBox.innerHTML = "";
+        latestBox.appendChild(el("p", { class: "muted", text: err.message }));
         fb.textContent = err.message;
+        if (latencyEl) latencyEl.textContent = "—";
       } finally {
         e.target.value = "";
         setBusy(false);
@@ -1036,7 +1220,7 @@
       e.preventDefault();
       const btn = e.target.querySelector('button[type="submit"]');
       if (btn.disabled) return;
-      btn.disabled = true;
+      setBtnLoading(btn, true);
       const fb = document.getElementById("med-feedback");
       try {
         await apiPost("/api/medicines", {
@@ -1053,7 +1237,7 @@
       } catch (err) {
         fb.textContent = err.message;
       } finally {
-        btn.disabled = false;
+        setBtnLoading(btn, false);
       }
     });
 
@@ -1061,7 +1245,7 @@
       e.preventDefault();
       const btn = e.target.querySelector('button[type="submit"]');
       if (btn.disabled) return;
-      btn.disabled = true;
+      setBtnLoading(btn, true);
       const fb = document.getElementById("task-feedback");
       try {
         await apiPost("/api/tasks", {
@@ -1074,7 +1258,7 @@
       } catch (err) {
         fb.textContent = err.message;
       } finally {
-        btn.disabled = false;
+        setBtnLoading(btn, false);
       }
     });
 
@@ -1082,7 +1266,7 @@
       e.preventDefault();
       const btn = e.target.querySelector('button[type="submit"]');
       if (btn.disabled) return;
-      btn.disabled = true;
+      setBtnLoading(btn, true);
       const fb = document.getElementById("profile-feedback");
       try {
         await apiPost("/api/settings", {
@@ -1095,7 +1279,7 @@
       } catch (err) {
         fb.textContent = err.message;
       } finally {
-        btn.disabled = false;
+        setBtnLoading(btn, false);
       }
     });
 
@@ -1103,7 +1287,7 @@
       e.preventDefault();
       const btn = document.getElementById("mem-save-btn");
       if (btn.disabled) return;
-      btn.disabled = true;
+      setBtnLoading(btn, true);
       const fb = document.getElementById("mem-feedback");
       const editId = document.getElementById("mem-edit-id").value.trim();
       const payload = {
@@ -1127,7 +1311,7 @@
       } catch (err) {
         fb.textContent = err.message;
       } finally {
-        btn.disabled = false;
+        setBtnLoading(btn, false);
       }
     });
 
@@ -1143,12 +1327,13 @@
     document.getElementById("btn-run-drill").addEventListener("click", async () => {
       const btn = document.getElementById("btn-run-drill");
       const out = document.getElementById("drill-result");
-      btn.disabled = true;
-      out.hidden = false;
-      out.innerHTML = "";
-      out.appendChild(el("span", { class: "muted", text: "Running live isolation drill on sandbox Sprite..." }));
+      setBtnLoading(btn, true);
+      const stopLoader = startLoadingCard(out, "Running 6-probe sandbox isolation drill...", [
+        { after: 0, text: "Probing bwrap --unshare-net, host canary, 1.1.1.1:443, sprite.internal, and /etc..." },
+      ]);
       try {
         const res = await apiPost("/api/sandbox/drill", {});
+        stopLoader();
         out.innerHTML = "";
         const bytesLabel = res.bytes_exfiltrated < 0 ? "unknown bytes exfiltrated" : `${res.bytes_exfiltrated} bytes exfiltrated`;
         const allOk = Boolean(res.egress_blocked) && res.fs_blocked !== false && res.bwrap_used !== false && res.host_canary_isolated !== false;
@@ -1190,10 +1375,11 @@
         }
         await refresh();
       } catch (err) {
+        stopLoader();
         out.innerHTML = "";
         out.appendChild(el("span", { class: "muted", text: err.message }));
       } finally {
-        btn.disabled = false;
+        setBtnLoading(btn, false);
       }
     });
 
@@ -1207,7 +1393,7 @@
     const fb = document.getElementById("box-feedback");
     if (!list) return;
     list.innerHTML = "";
-    list.appendChild(el("p", { class: "muted", text: "Checking SahaCareLog/Inbox on Box..." }));
+    list.appendChild(el("div", { class: "skel skel-row", "aria-hidden": "true" }));
     try {
       const data = await apiGet("/api/box/inbox");
       list.innerHTML = "";
@@ -1221,25 +1407,43 @@
         scanBtn.addEventListener("click", async () => {
           if (state.inFlight) return;
           setBusy(true);
-          scanBtn.disabled = true;
+          setBtnLoading(scanBtn, true);
           fb.textContent = `Downloading ${item.name} from Box -> scanning on promise-sandbox -> uploading review to Box...`;
+          setView("talk");
+          const talkFb = document.getElementById("talk-feedback");
+          if (talkFb) talkFb.textContent = `Scanning Box Inbox file ${item.name} via promise-sandbox...`;
+          const latestBox = document.getElementById("latest-reply");
+          const latencyEl = document.getElementById("reply-latency");
+          const stopLoader = startLoadingCard(
+            latestBox,
+            `Scanning Box Inbox: ${item.name}...`,
+            [
+              { after: 0, text: "1. Downloading file from Box SahaCareLog/Inbox via zero-key gateway..." },
+              { after: 2.0, text: "2. Extracting & inspecting inside promise-sandbox (bwrap --unshare-net)..." },
+              { after: 5.5, text: "3. Uploading review to Box & restoring sandbox to clean checkpoint v7..." },
+            ],
+            { latencyEl }
+          );
+          latestBox.scrollIntoView({ behavior: "smooth", block: "start" });
           try {
             const res = await apiPost(`/api/box/inbox/${encodeURIComponent(item.id)}/scan`, {});
+            stopLoader();
             const br = res.turn?.box_report || {};
             const summaryMsg = `Reviewed ${item.name} (${res.turn?.guard?.category || "safe"}) -> saved ${br.folder || "Box"}/${br.filename || "review.json"} (id ${br.file_id || "ok"}).`;
             fb.textContent = summaryMsg;
-            setView("talk");
-            const talkFb = document.getElementById("talk-feedback");
             if (talkFb) talkFb.textContent = summaryMsg;
-            const latestBox = document.getElementById("latest-reply");
             renderTurnCard(latestBox, res.turn);
             latestBox.dataset.hydrated = "1";
-            latestBox.scrollIntoView({ behavior: "smooth", block: "start" });
             await refresh();
           } catch (err) {
+            stopLoader();
+            latestBox.innerHTML = "";
+            latestBox.appendChild(el("p", { class: "muted", text: err.message }));
             fb.textContent = err.message;
+            if (talkFb) talkFb.textContent = err.message;
+            if (latencyEl) latencyEl.textContent = "—";
           } finally {
-            scanBtn.disabled = false;
+            setBtnLoading(scanBtn, false);
             setBusy(false);
           }
         });
@@ -1271,22 +1475,38 @@
         scanBtn.addEventListener("click", async () => {
           if (state.inFlight) return;
           const fb = document.getElementById("talk-feedback");
+          const latestBox = document.getElementById("latest-reply");
+          const latencyEl = document.getElementById("reply-latency");
           setBusy(true);
-          scanBtn.disabled = true;
+          setBtnLoading(scanBtn, true);
           fb.textContent = `Scanning ${s.filename} on isolated sandbox Sprite...`;
+          const stopLoader = startLoadingCard(
+            latestBox,
+            `Scanning ${s.filename} in promise-sandbox...`,
+            [
+              { after: 0, text: "1. Shipping attachment over private mesh to promise-sandbox (bwrap)..." },
+              { after: 2.5, text: "2. Checking active PDF tokens, guard rules & Box SafetyAlerts..." },
+              { after: 6.0, text: "3. Restoring promise-sandbox back to clean Fly checkpoint v7..." },
+            ],
+            { latencyEl }
+          );
+          latestBox.scrollIntoView({ behavior: "smooth", block: "start" });
           try {
             const res = await apiPost(`/api/samples/${encodeURIComponent(s.filename)}/scan`, {});
-            const latestBox = document.getElementById("latest-reply");
+            stopLoader();
             renderTurnCard(latestBox, res.turn);
             latestBox.dataset.hydrated = "1";
             fb.textContent = `Scanned ${s.filename} via ${res.turn.sandbox?.source || "sandbox"}.`;
             scanBtn.textContent = "Scanned ✓";
-            latestBox.scrollIntoView({ behavior: "smooth", block: "start" });
             await refresh();
           } catch (err) {
+            stopLoader();
+            latestBox.innerHTML = "";
+            latestBox.appendChild(el("p", { class: "muted", text: err.message }));
             fb.textContent = err.message;
+            if (latencyEl) latencyEl.textContent = "—";
           } finally {
-            scanBtn.disabled = false;
+            setBtnLoading(scanBtn, false);
             setBusy(false);
           }
         });

@@ -28,6 +28,7 @@
         <a class="btn btn--soft btn--compact" href="/#talk">Try live demo</a>
       </div>
     </div>
+    <div id="top-loader" class="top-loader is-active" aria-hidden="true"></div>
   </header>
 
   <main id="main" class="wrap main">
@@ -107,7 +108,8 @@
           <span class="muted">Every component's authority and hard limit (live from /api/control-room)</span>
         </div>
         <div id="ab-boundaries" class="cr-boundaries">
-          <p class="muted">Loading live boundaries...</p>
+          <div class="skel skel-row" aria-hidden="true"></div>
+          <div class="skel skel-row" aria-hidden="true"></div>
         </div>
       </div>
 
@@ -117,7 +119,9 @@
           <span class="muted">Probed directly from /api/health</span>
         </div>
         <div id="ab-integrations" class="integrations-grid integrations-grid--6">
-          <p class="muted">Loading live connector status...</p>
+          <div class="skel skel-card" aria-hidden="true"></div>
+          <div class="skel skel-card" aria-hidden="true"></div>
+          <div class="skel skel-card" aria-hidden="true"></div>
         </div>
       </div>
 
@@ -128,11 +132,19 @@
         </div>
         <div class="cr-sub" style="margin-top:0">
           <span class="chip-label">Nova-3 keyterms currently primed from Mom's schedule &amp; memory</span>
-          <div id="ab-keyterms" class="cr-terms"></div>
+          <div id="ab-keyterms" class="cr-terms">
+            <div class="skel skel-pill" aria-hidden="true"></div>
+            <div class="skel skel-pill" aria-hidden="true"></div>
+            <div class="skel skel-pill" aria-hidden="true"></div>
+            <div class="skel skel-pill" aria-hidden="true"></div>
+          </div>
         </div>
         <div class="cr-sub">
           <span class="chip-label">Recent live decisions</span>
-          <div id="ab-decisions" class="cr-decisions"></div>
+          <div id="ab-decisions" class="cr-decisions">
+            <div class="skel skel-row" aria-hidden="true"></div>
+            <div class="skel skel-row" aria-hidden="true"></div>
+          </div>
         </div>
       </div>
     </section>
