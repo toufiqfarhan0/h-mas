@@ -8,8 +8,6 @@ Built for **Fly.io Hack-mas 2026** (December 26, 2026 – January 1, 2027).
 
 ![Saha — Mom's day live dashboard on Fly.io Sprites](docs/assets/saha-hero.png)
 
-> **Conceptual inspiration:** Inspired by the human story and calm-care design philosophy of [SiddarthAA/maga](https://github.com/SiddarthAA/maga) (MIT), the two-Sprite isolation and red-team drill proof of **Airlock** (Hacksgiving '26 Grand Prize), and the deterministic decision transparency of **ONE, 1.0 FM** (Hacksgiving '26 Weird Uncle Award). Saha is an original implementation built around Fly.io Sprites, the Sprites connector gateway, private Sprite-to-Sprite service grants, Deepgram, Pinecone, Google Gemini, Box, and WorkOS.
-
 ---
 
 ## Table of contents
@@ -27,7 +25,7 @@ Built for **Fly.io Hack-mas 2026** (December 26, 2026 – January 1, 2027).
 11. [Repository layout](#repository-layout)
 12. [WorkOS AuthKit setup](#workos-authkit-setup)
 13. [Security & honesty notes](#security--honesty-notes)
-14. [Credits](#credits)
+14. [Built with](#built-with)
 
 ---
 
@@ -303,7 +301,7 @@ All `POST` endpoints require `X-Saha: 1` (and matching `Host` if `Origin` is sen
 | `GET` | `/api/control-room` | Public | Judge telemetry: live counts, Nova-3 primed domain keyterms, AI-vs-code hard-boundary matrix, and per-turn decision timings. |
 | `GET` | `/api/samples` / `/samples/<file>` | Public | Lists and safely downloads the 8 real test attachments (blocks path traversal with `404`). |
 | `GET` | `/about` | Public | Live-data judge transparency guide (Why Sprites, AI-vs-code hard limits, live connectors, Nova-3 keyterms, decision log). |
-| `GET` | `/pitch` | Public | Serves the 9-slide BlockFrame pitch deck. |
+| `GET` | `/pitch` | Public | Serves the 9-slide pitch deck. |
 | `GET` | `/api/auth/login` | Public | Redirects to WorkOS AuthKit with single-use TTL `state`. |
 | `GET` | `/api/auth/callback` | Public | Exchanges AuthKit code, sets signed `HttpOnly` session cookie (`Secure` on HTTPS). |
 | `GET` | `/api/auth/logout` | Public | Clears session cookie and returns to `/`. |
@@ -345,7 +343,7 @@ web_saha/
   app.js             # Mic recording, 1-click Nova-3 STT, Box vault UI, Range playback, Pinecone recall UI
   about.html         # Live-data judge transparency page (/about)
   about.js           # Fetches /api/health + /api/control-room with zero hardcoded metrics
-  pitch.html         # 9-slide BlockFrame pitch deck (/pitch)
+  pitch.html         # 9-slide pitch deck (/pitch)
 sandbox/
   worker.py          # Authenticated bwrap worker deployed on promise-sandbox
   extract_doc.py     # Safe PDF/text extraction + hex-decoded active-token scanner
@@ -376,12 +374,11 @@ docs/
 ## Security & honesty notes
 
 - `.env` and `data/` are gitignored. On `promise-ctrl`, `/home/sprite/saha/.env` is `0600` owned by `sprite`. On `promise-sandbox`, `/var/lib/promise-sandbox/worker.env` is `0600` owned by `sprite` with zero external API keys.
-- All provider API keys (Deepgram, Pinecone, Google Gemini, and optional Box OAuth) live exclusively in Fly.io's Sprites connector gateway and can be rotated in provider dashboards without touching any Sprite or code.
+- All provider API keys (Deepgram, Pinecone, Google Gemini, and Box OAuth) live exclusively in Fly.io's Sprites connector gateway and can be rotated in provider dashboards without touching any Sprite or code.
 - All family records (`Mom`, `Sam`, `Dr. Sarah Bennett`, `Claire`, `Oakwood Health Clinic`, medicines, and sample scam texts) are fictional demo data created for cold judging.
 
 ---
 
-## Credits
+## Built with
 
 - Built for **Fly.io Hack-mas 2026** using Fly.io Sprites, Sprites connectors, `fly sprites grants`, Deepgram, Pinecone, Google Gemini, WorkOS, and Box.
-- Conceptually inspired by [SiddarthAA/maga](https://github.com/SiddarthAA/maga) (MIT).

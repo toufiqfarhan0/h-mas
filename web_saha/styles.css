@@ -293,7 +293,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible {
 }
 .prompt-pills { margin-top: 4px; }
 
-/* Two-Sprite Architecture Strip (Airlock-inspired proof above the fold) */
+/* Two-Sprite Architecture Strip (above the fold) */
 .arch-strip {
   grid-column: 1 / -1;
   margin-top: 2px;
