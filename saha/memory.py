@@ -11,12 +11,15 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any
 
 logger = logging.getLogger(__name__)
 API_HEADERS = {"x-pinecone-api-version": "2025-04"}
+TRANSIENT_HTTP = frozenset({502, 503, 504})
 TOKEN_RE = re.compile(r"[a-z0-9]{2,}")
 MAX_PINECONE_RESPONSE_BYTES = 2_000_000
 
@@ -55,12 +58,20 @@ class MemoryClient:
 
     def _request(self, method: str, url: str, data: bytes | None = None, headers: dict[str, str] | None = None, timeout: int = 20) -> Any:
         hdrs = {**API_HEADERS, **(headers or {})}
-        req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
-        with _OPENER.open(req, timeout=timeout) as resp:
-            raw = resp.read(MAX_PINECONE_RESPONSE_BYTES + 1)
-            if len(raw) > MAX_PINECONE_RESPONSE_BYTES:
-                raise RuntimeError("Pinecone response exceeded limit.")
-            return json.loads(raw.decode("utf-8")) if raw else {}
+        for attempt in range(2):
+            req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+            try:
+                with _OPENER.open(req, timeout=timeout) as resp:
+                    raw = resp.read(MAX_PINECONE_RESPONSE_BYTES + 1)
+                    if len(raw) > MAX_PINECONE_RESPONSE_BYTES:
+                        raise RuntimeError("Pinecone response exceeded limit.")
+                    return json.loads(raw.decode("utf-8")) if raw else {}
+            except urllib.error.HTTPError as exc:
+                if exc.code in TRANSIENT_HTTP and attempt == 0:
+                    _ = exc.read(4096)
+                    time.sleep(0.5)
+                    continue
+                raise
 
     def upsert(self, memory_id: str, kind: str, title: str, text: str, tags: str = "") -> str:
         if not self.base:
@@ -114,14 +125,15 @@ class MemoryClient:
             return 0, "local_index"
 
     def delete(self, memory_id: str) -> str:
-        """Delete a record from Pinecone when configured; logs warnings on error."""
+        """Delete a record from Pinecone via the Sprites gateway `/vectors/delete` endpoint."""
         if not self.base or not memory_id:
             return "local_index"
-        payload = json.dumps({"ids": [memory_id]}).encode("utf-8")
+        idx = urllib.parse.quote(self.index_name, safe="")
+        payload = json.dumps({"ids": [memory_id], "namespace": self.namespace}).encode("utf-8")
         try:
             self._request(
                 "POST",
-                f"{self._ns_url()}/delete",
+                f"{self.base}/indexes/{idx}/vectors/delete",
                 data=payload,
                 headers={"Content-Type": "application/json"},
             )

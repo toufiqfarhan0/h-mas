@@ -10,6 +10,16 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+MAX_AUTH_RESPONSE_BYTES = 256_000
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
 
 class CaregiverAuth:
     def __init__(self, api_key: str, client_id: str, redirect_uri: str, session_secret: str) -> None:
@@ -51,8 +61,11 @@ class CaregiverAuth:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        with _OPENER.open(req, timeout=20) as resp:
+            raw = resp.read(MAX_AUTH_RESPONSE_BYTES + 1)
+            if len(raw) > MAX_AUTH_RESPONSE_BYTES:
+                raise RuntimeError("WorkOS response exceeded limit.")
+            return json.loads(raw.decode("utf-8"))
 
     def make_session_cookie(self, email: str, name: str) -> str:
         body = json.dumps({"email": email, "name": name, "exp": int(time.time()) + 86400}).encode("utf-8")

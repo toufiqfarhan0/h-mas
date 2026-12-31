@@ -113,8 +113,8 @@ class Settings:
             status["box"] = {
                 "label": "Box",
                 "configured": True,
-                "mode": "Sprites gateway (write-only)",
-                "detail": "Archive slot for monthly medicine logs and blocked scam evidence bundles.",
+                "mode": f"Sprites gateway ({self.box_root})",
+                "detail": "Zero-key Box care vault: reads Inbox PDFs for sandbox scanning and archives non-deletable care logs and scam evidence.",
             }
         return status
 
